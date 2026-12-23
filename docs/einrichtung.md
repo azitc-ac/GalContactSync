@@ -1,6 +1,6 @@
 # Einrichtung
 
-Einmalig, etwa eine halbe Stunde. Du brauchst ein Konto, das in Entra Apps registrieren und ihnen zustimmen darf (z. B. Global Administrator), und für den engeren Weg in Schritt 4 zusätzlich Exchange Administrator.
+Einmalig, etwa eine halbe Stunde. Du brauchst ein Konto, das in Entra Apps registrieren und ihnen zustimmen darf (z. B. Global Administrator), und für den engeren Weg in Schritt 5 zusätzlich Exchange Administrator.
 
 ## 1. Rechner vorbereiten
 
@@ -8,7 +8,24 @@ Einmalig, etwa eine halbe Stunde. Du brauchst ein Konto, das in Entra Apps regis
 - In PowerShell 7: `Install-Module ExchangeOnlineManagement -MinimumVersion 3.6.0`. Für die geplante Aufgabe mit `-Scope AllUsers`, als Administrator.
 - Das Repo in einen Ordner legen, den normale Benutzer nicht ändern können, z. B. `C:\Program Files\GalContactSync`. Die geplante Aufgabe verlangt das.
 
-## 2. Zertifikat anlegen
+## 2. App registrieren lassen
+
+Der schnelle Weg, er ersetzt die Schritte 3 und 4:
+
+1. `pwsh -File .\GalContactSync-UI.ps1` als Administrator starten. Dann liegt das Zertifikat im Computerspeicher, wo die geplante Aufgabe es findet.
+2. **Connection > Register app**. Das Fenster zeigt einen Code. Auf der genannten Seite eingeben und als Global Administrator anmelden.
+3. Das Fenster nennt den Tenant und fragt nach. Erst nach **Yes** wird etwas geändert.
+4. Einige Minuten warten, dann „Load people“.
+
+![Register app](bilder/registrieren.png)
+
+Angelegt werden: das Zertifikat (1 Jahr, nicht exportierbar), die App `GalContactSync` mit den Berechtigungen aus Schritt 4 samt Zustimmung und die Rolle `Global Reader`. Ohne den Haken „in all mailboxes“ fehlt das Schreibrecht für Kontakte, dann weiter mit Schritt 5.
+
+Gibt es die App schon, wird sie ergänzt. Gültige Zertifikate anderer Rechner bleiben.
+
+Für die Anmeldung dient die Microsoft-App „Microsoft Graph Command Line Tools“. Sie behält die dabei erteilte Zustimmung für dein Konto, bis du sie in Entra entfernst. Sperrt der Tenant die Anmeldung per Code (Conditional Access), bleibt der Weg von Hand.
+
+## 3. Von Hand: Zertifikat anlegen
 
 Als Administrator. Das Zertifikat ersetzt das Kennwort der App, der private Schlüssel bleibt auf diesem Rechner.
 
@@ -20,7 +37,7 @@ $c.Thumbprint
 
 Nur zum Ausprobieren im eigenen Konto genügt `Cert:\CurrentUser\My`. Die geplante Aufgabe findet es dort nicht.
 
-## 3. App registrieren
+## 4. Von Hand: App registrieren
 
 Im Entra Admin Center:
 
@@ -33,11 +50,11 @@ Im Entra Admin Center:
 
 Notiere Mandanten-ID, Anwendungs-ID (Client) und den Fingerabdruck des Zertifikats.
 
-## 4. Schreibrecht für Kontakte
+## 5. Schreibrecht für Kontakte
 
 Zwei Wege, die Abwägung steht in der [README](../README.md#voraussetzungen):
 
-- **Alle Postfächer:** zusätzlich Microsoft Graph `Contacts.ReadWrite` als Anwendungsberechtigung, dann erneut zustimmen.
+- **Alle Postfächer** (macht „Register app“ mit dem Haken selbst): zusätzlich Microsoft Graph `Contacts.ReadWrite` als Anwendungsberechtigung, dann erneut zustimmen.
 - **Nur eine Gruppe:** `Contacts.ReadWrite` in Entra weglassen und die drei Befehle aus der README in Exchange Online PowerShell ausführen. Die Objekt-ID steht unter **Unternehmensanwendungen**, nicht unter App-Registrierungen.
 
 So prüfst du die Begrenzung auf eine Gruppe:
@@ -48,11 +65,11 @@ Test-ServicePrincipalAuthorization -Identity <ClientId> -Resource postfach@conto
 
 `InScope` muss für ein Postfach der Gruppe `True` sein und für ein anderes `False`.
 
-## 5. Verbinden und Gruppen anlegen
+## 6. Verbinden und Gruppen anlegen
 
 `pwsh -File .\GalContactSync-UI.ps1` starten.
 
-1. **Connection:** die notierten Werte eintragen, dann „Load people“. Erscheinen die Personen, stimmen Anmeldung und Leserechte.
+1. **Connection:** nach „Register app“ schon ausgefüllt, sonst die notierten Werte eintragen. Dann „Load people“. Erscheinen die Personen, stimmen Anmeldung und Leserechte.
 
    ![Verbindung](bilder/verbindung.png)
 
@@ -68,7 +85,7 @@ Test-ServicePrincipalAuthorization -Identity <ClientId> -Resource postfach@conto
 
 Ohne Oberfläche: `GalContactSync.config.example.psd1` nach `GalContactSync.config.psd1` kopieren und anpassen.
 
-## 6. Klein anfangen
+## 7. Klein anfangen
 
 1. Eine Empfängergruppe mit einem oder zwei Testpostfächern anlegen.
 2. `.\Sync-GalContacts.ps1 -WhatIf` zeigt, was passieren würde.
@@ -78,8 +95,12 @@ Ohne Oberfläche: `GalContactSync.config.example.psd1` nach `GalContactSync.conf
 
 Rückweg jederzeit: `.\Sync-GalContacts.ps1 -RemoveProfile <Name>` entfernt alles, was das Profil angelegt hat.
 
-## 7. Täglich laufen lassen
+## 8. Täglich laufen lassen
 
-`Install-GalSyncTask.ps1`, siehe [README](../README.md#täglich-laufen-lassen). Bei einem gMSA braucht das Konto Leserecht auf den privaten Schlüssel: `certlm.msc` > Zertifikat > Alle Aufgaben > Private Schlüssel verwalten.
+In der Oberfläche unter **Schedule and runs**: Uhrzeit und Konto wählen, **Create schedule**. Das Fenster muss dafür als Administrator laufen. Dieselbe Aufgabe legt `Install-GalSyncTask.ps1` an, siehe [README](../README.md#täglich-laufen-lassen).
+
+![Zeitplan und Läufe](bilder/laeufe.png)
+
+ Bei einem gMSA braucht das Konto Leserecht auf den privaten Schlüssel: `certlm.msc` > Zertifikat > Alle Aufgaben > Private Schlüssel verwalten.
 
 Weiter mit [Betrieb und Fehlersuche](betrieb.md).

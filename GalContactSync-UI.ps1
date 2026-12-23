@@ -4,7 +4,8 @@
     Window for GalContactSync: groups of people, who gets which contacts, preview and run.
 .DESCRIPTION
     Edits the same configuration file that Sync-GalContacts.ps1 uses. Loading people only reads from the tenant.
-    Contacts are only written by "Run now".
+    Contacts are only written by "Run now" and by the scheduled task, which can be set up here as administrator.
+    "Register app" signs in an administrator and creates the app registration.
 .PARAMETER ConfigPath
     Configuration file, default GalContactSync.config.psd1 next to the script. It is created if it does not exist.
 .PARAMETER NoShow
@@ -15,6 +16,7 @@ param([string]$ConfigPath = (Join-Path $PSScriptRoot 'GalContactSync.config.psd1
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 . (Join-Path $PSScriptRoot 'GalSync-Functions.ps1')
+. (Join-Path $PSScriptRoot 'GalSync-Setup.ps1')
 
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -105,7 +107,17 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
       </TabItem>
       <TabItem Header="Connection" x:Name="TabConnection">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="18" MaxWidth="640" HorizontalAlignment="Left">
-          <TextBlock TextWrapping="Wrap" Text="The app registration needs a certificate, not a password. The README describes its permissions."/>
+          <Border Background="#EAF1FB" CornerRadius="4" Padding="14,10"><StackPanel>
+            <TextBlock TextWrapping="Wrap" Text="No app registration yet? This creates it in Entra with certificate and permissions, or completes an existing one, and fills in the fields below."/>
+            <CheckBox x:Name="AllMailboxes" Content="The app may write contacts in all mailboxes" IsChecked="True" Margin="0,8,0,0"/>
+            <TextBlock Style="{StaticResource Hint}" Text="Contacts only, no mail and no calendar. Without it you grant the right for a group of mailboxes yourself, see the README."/>
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0"><Button x:Name="Register" Content="Register app"/><Button x:Name="RegisterCancel" Content="Cancel" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel>
+            <TextBlock x:Name="RegisterHint" Style="{StaticResource Hint}"/>
+            <StackPanel x:Name="CodePanel" Visibility="Collapsed" Margin="0,6,0,0">
+              <TextBlock x:Name="CodeText" TextWrapping="Wrap"/>
+              <StackPanel Orientation="Horizontal" Margin="0,6,0,0"><TextBox x:Name="Code" IsReadOnly="True" FontFamily="Consolas" FontSize="22" Width="190" HorizontalContentAlignment="Center"/><Button x:Name="CodeOpen" Content="Copy code and open page" Margin="8,0,0,0"/></StackPanel>
+            </StackPanel>
+          </StackPanel></Border>
           <TextBlock Style="{StaticResource H}" Text="Tenant (for example contoso.onmicrosoft.com)"/><TextBox x:Name="Organization"/>
           <TextBlock Style="{StaticResource H}" Text="Tenant ID"/><TextBox x:Name="TenantId"/>
           <TextBlock Style="{StaticResource H}" Text="Application (client) ID"/><TextBox x:Name="ClientId"/>
@@ -114,6 +126,36 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
           <Button x:Name="Load" Style="{StaticResource Main}" Content="Load people" HorizontalAlignment="Left" Margin="0,18,0,0"/>
           <TextBlock Style="{StaticResource Hint}" Text="Reads names, companies and departments from Exchange Online so that groups can be checked here. Changes nothing."/>
         </StackPanel></ScrollViewer>
+      </TabItem>
+      <TabItem Header="Schedule and runs" x:Name="TabRuns">
+        <DockPanel Margin="14">
+          <Border DockPanel.Dock="Top" Background="#EAF1FB" CornerRadius="4" Padding="14,10" Margin="0,0,0,14"><StackPanel>
+            <TextBlock x:Name="ScheduleText" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="ScheduleHint" Style="{StaticResource Hint}"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+              <TextBlock Text="Every day at" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="ScheduleTime" Width="70" Text="02:00"/>
+              <TextBlock Text="as" VerticalAlignment="Center" Margin="10,0,8,0"/><ComboBox x:Name="ScheduleAccount" IsEditable="True" Width="210" Text="SYSTEM" ToolTip="SYSTEM or a gMSA such as CONTOSO\galsync$"/>
+              <Button x:Name="ScheduleSave" Content="Create schedule" Margin="12,0,0,0"/><Button x:Name="ScheduleRemove" Content="Remove" Margin="8,0,0,0"/>
+              <Button x:Name="Elevate" Content="Restart as administrator" Margin="12,0,0,0"/>
+            </StackPanel>
+          </StackPanel></Border>
+          <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="330"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <DockPanel Margin="0,0,18,0">
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8"><Button x:Name="RunsRefresh" DockPanel.Dock="Right" Content="Refresh" Padding="10,3"/><CheckBox x:Name="RunsScheduled" Content="Scheduled runs only"/></DockPanel>
+              <ListBox x:Name="RunList" ItemTemplate="{StaticResource Row}" BorderBrush="#D5D9E0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+            </DockPanel>
+            <DockPanel Grid.Column="1">
+              <TextBlock x:Name="RunText" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+              <DataGrid x:Name="RunRows" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E5E8ED" BorderBrush="#D5D9E0" Background="White" MinRowHeight="28">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Mailbox" Binding="{Binding Mailbox}" Width="2*" MinWidth="170"/><DataGridTextColumn Header="Assignment" Binding="{Binding Profile}" Width="*" MinWidth="100"/>
+                  <DataGridTextColumn Header="New" Binding="{Binding Created}"/><DataGridTextColumn Header="Changed" Binding="{Binding Updated}"/><DataGridTextColumn Header="Deleted" Binding="{Binding Deleted}"/><DataGridTextColumn Header="Same" Binding="{Binding Unchanged}"/>
+                  <DataGridTextColumn Header="Status" Binding="{Binding Status}"/><DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="2*" MinWidth="120"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+            </DockPanel>
+          </Grid>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Result" x:Name="TabResult">
         <DockPanel Margin="14"><TextBlock x:Name="ResultTitle" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8" Text="Preview or Run now shows the result here."/>
@@ -135,7 +177,7 @@ foreach ($n in $xaml.SelectNodes('//*[@*[local-name()="Name" and namespace-uri()
 # Typed and chosen text of an editable list
 $comboText = [ComponentModel.DependencyPropertyDescriptor]::FromProperty([Windows.Controls.ComboBox]::TextProperty, [Windows.Controls.ComboBox])
 # Directory: $null = not loaded. Filling: controls are being filled, their events do not mean input by the user.
-$app = @{ Config = $null; Directory = $null; MemberIds = @{}; Dirty = $false; Filling = $false; SavedProfiles = @(); Job = $null; Ask = $null }
+$app = @{ Config = $null; Directory = $null; MemberIds = @{}; Dirty = $false; Filling = $false; SavedProfiles = @(); Job = $null; Ask = $null; Schedule = $null; Admin = (Test-GalAdministrator); Runs = @() }
 
 #region ------------------------------------------------------------ model
 function Read-UiConfig {
@@ -358,15 +400,21 @@ function Save-Ui {
     } catch { Set-UiStatus "Not saved. $($_.Exception.Message)" Error; return $false }
 }
 
-function Set-UiBusy([bool]$Busy) { foreach ($b in 'Load', 'Preview', 'Run', 'Save', 'ProfileDelete') { $ui[$b].IsEnabled = -not $Busy }; if (-not $Busy) { $ui.ProfileDelete.IsEnabled = [bool](Get-UiProfile) } }
+function Set-UiBusy([bool]$Busy) { foreach ($b in 'Load', 'Preview', 'Run', 'Save', 'ProfileDelete', 'Register', 'AllMailboxes', 'ScheduleSave', 'ScheduleRemove', 'Elevate') { $ui[$b].IsEnabled = -not $Busy }; if (-not $Busy) { $ui.ProfileDelete.IsEnabled = [bool](Get-UiProfile); Update-UiScheduleButtons } }
 
 $timer = [Windows.Threading.DispatcherTimer]::new(); $timer.Interval = [timespan]::FromMilliseconds(400)
 $timer.Add_Tick({ Update-UiJob })
 
+function Start-UiShell([string]$Title, [string]$Text, [scriptblock]$Script, [object[]]$With, [scriptblock]$Done, [scriptblock]$Failed, [switch]$Keep) {
+    # Work in the background; the window stays usable. Keep: the window must not be closed meanwhile.
+    $ps = [PowerShell]::Create(); $null = $ps.AddScript($Script); foreach ($a in $With) { $null = $ps.AddArgument($a) }
+    $app.Job = @{ Kind = 'Shell'; Shell = $ps; Handle = $ps.BeginInvoke(); Title = $Title; Done = $Done; Failed = $Failed; Keep = [bool]$Keep }
+    Set-UiBusy $true; Set-UiStatus $Text; $timer.Start()
+}
+
 function Start-UiLoad {
     foreach ($k in 'Organization', 'TenantId', 'ClientId', 'CertificateThumbprint') { if (-not "$($app.Config[$k])") { $ui.Tabs.SelectedItem = $ui.TabConnection; Set-UiStatus 'Please fill in all fields of the connection.' Error; return } }
-    $ps = [PowerShell]::Create()
-    $null = $ps.AddScript({
+    Start-UiShell 'Loading' 'Loading people from Exchange Online ...' {
             param($Functions, $Config, $MailGroups)
             $ErrorActionPreference = 'Stop'; . $Functions
             Import-Module ExchangeOnlineManagement -MinimumVersion 3.6.0
@@ -379,9 +427,7 @@ function Start-UiLoad {
             $ids = @{}; $problems = @()
             foreach ($m in $MailGroups) { try { $ids[$m] = Get-GalGroupMembers $m } catch { $problems += $_.Exception.Message } }
             [pscustomobject]@{ People = $people; Ids = $ids; Problems = $problems }
-        }).AddArgument((Join-Path $PSScriptRoot 'GalSync-Functions.ps1')).AddArgument(@{ TenantId = $app.Config.TenantId; ClientId = $app.Config.ClientId; CertificateThumbprint = $app.Config.CertificateThumbprint; Organization = $app.Config.Organization }).AddArgument([string[]]@($app.Config.Groups | ForEach-Object { $_.MembersOf } | Sort-Object -Unique))
-    $app.Job = @{ Kind = 'Load'; Shell = $ps; Handle = $ps.BeginInvoke() }
-    Set-UiBusy $true; Set-UiStatus 'Loading people from Exchange Online ...'; $timer.Start()
+        } @((Join-Path $PSScriptRoot 'GalSync-Functions.ps1'), @{ TenantId = $app.Config.TenantId; ClientId = $app.Config.ClientId; CertificateThumbprint = $app.Config.CertificateThumbprint; Organization = $app.Config.Organization }, [string[]]@($app.Config.Groups | ForEach-Object { $_.MembersOf } | Sort-Object -Unique)) { param($r) Complete-UiLoad $r }
 }
 
 function Complete-UiLoad($Result) {
@@ -405,10 +451,10 @@ function Read-UiFile([string]$Path) {
 
 function Update-UiJob {
     $j = $app.Job; if (-not $j) { $timer.Stop(); return }
-    if ($j.Kind -eq 'Load') {
+    if ($j.Kind -eq 'Shell') {
         if (-not $j.Handle.IsCompleted) { return }
         $timer.Stop(); $app.Job = $null; Set-UiBusy $false
-        try { $r = @($j.Shell.EndInvoke($j.Handle)); Complete-UiLoad $r[-1] } catch { Set-UiStatus "Loading failed. $($_.Exception.InnerException.Message ?? $_.Exception.Message)" Error } finally { $j.Shell.Dispose() }
+        try { $r = @($j.Shell.EndInvoke($j.Handle)); & $j.Done $(if ($r.Count) { $r[-1] }) } catch { if ($j.Failed) { & $j.Failed }; Set-UiStatus "$($j.Title) failed. $($_.Exception.InnerException.Message ?? $_.Exception.Message)" Error } finally { $j.Shell.Dispose() }
         return
     }
     $ended = $j.Process.HasExited; $text = Read-UiFile $j.Out
@@ -421,6 +467,95 @@ function Update-UiJob {
     $say = switch ($code) { 0 { "$($j.Title) finished without errors." } 2 { "$($j.Title) finished. The safety brake prevented deletions, see below." } default { "$($j.Title) finished with errors, see below." } }
     $ui.ResultTitle.Text = $say; Set-UiStatus $say $(if ($code) { 'Error' } else { 'Ok' })
     if ($j.Done) { & $j.Done $code }
+    Update-UiRuns
+}
+
+# ---- app registration: code, sign-in, question, then the changes
+function Start-UiRegister {
+    $ui.RegisterCancel.Visibility = 'Visible'
+    Start-UiShell 'Registration' 'Requesting a code ...' { param($Files) $ErrorActionPreference = 'Stop'; foreach ($f in $Files) { . $f }; Start-GalSignIn } @(, (Get-UiSetupFiles)) { param($c) Wait-UiRegister $c } { Stop-UiRegister }
+}
+function Get-UiSetupFiles { foreach ($f in 'GalSync-Functions.ps1', 'GalSync-Setup.ps1') { Join-Path $PSScriptRoot $f } }
+function Wait-UiRegister($Code) {
+    $ui.CodeText.Text = "Sign in as administrator on $($Code.verification_uri) with this code:"; $ui.Code.Text = $Code.user_code; $app.CodeUri = $Code.verification_uri; $ui.CodePanel.Visibility = 'Visible'
+    Start-UiShell 'Registration' 'Waiting for the sign-in ...' {
+        param($Files, $Code, $ClientId) $ErrorActionPreference = 'Stop'; foreach ($f in $Files) { . $f }
+        $t = Wait-GalSignIn $Code; [pscustomobject]@{ Token = $t; Plan = Get-GalSetupPlan $t $ClientId }
+    } @((Get-UiSetupFiles), $Code, "$($app.Config.ClientId)") { param($r) Confirm-UiRegister $r } { Stop-UiRegister }
+}
+function Confirm-UiRegister($Result) {
+    Stop-UiRegister; $p = $Result.Plan; $all = [bool]$ui.AllMailboxes.IsChecked
+    $text = "Tenant: $($p.TenantName) ($($p.Organization))`n`n$(if ($p.App) { "The app '$($p.App.displayName)' exists and is completed." } else { "The app 'GalContactSync' is created." })`n`nIt may read all users, contacts and groups$(if ($all) { ' and write contacts in all mailboxes' }). It gets the role Global Reader. The certificate stays on this computer.`n`nContinue?"
+    if ($app.Config.TenantId -and $p.TenantId -ne $app.Config.TenantId) { $text = "ATTENTION: this is not the tenant entered below.`n`n$text" }
+    if ((Confirm-Ui $text) -ne 'Yes') { Set-UiStatus 'Nothing was changed.'; return }
+    Start-UiShell 'Registration' 'Registering the app. This takes up to a minute ...' {
+        param($Files, $Token, $Plan, $Thumbprint, $All) $ErrorActionPreference = 'Stop'; foreach ($f in $Files) { . $f }
+        Register-GalApp $Token $Plan (Get-GalSetupCertificate $Thumbprint) -AllMailboxes $All
+    } @((Get-UiSetupFiles), $Result.Token, $p, "$($app.Config.CertificateThumbprint)", $all) { param($r) Complete-UiRegister $r } -Keep
+}
+function Complete-UiRegister($Result) {
+    Show-UiConnection       # the new certificate belongs in the list
+    foreach ($k in 'Organization', 'TenantId', 'ClientId') { $ui[$k].Text = $Result.$k }
+    $ui.CertificateThumbprint.Text = $Result.Thumbprint
+    $what = if ($Result.Done.Count) { "Done: $($Result.Done -join ', ')." } else { 'Everything was already in place.' }
+    $ui.RegisterHint.Text = "$what $($Result.Note)".Trim(); Set-UiStatus 'The app is registered. Wait a few minutes, then use "Load people". Not saved yet.' Ok
+}
+function Stop-UiRegister { $ui.CodePanel.Visibility = 'Collapsed'; $ui.RegisterCancel.Visibility = 'Collapsed'; $ui.Code.Text = '' }
+function Undo-UiRegister {
+    $j = $app.Job; if (-not $j -or $j.Keep) { return }
+    $timer.Stop(); $app.Job = $null; $null = $j.Shell.BeginStop($null, $null); Stop-UiRegister; Set-UiBusy $false; Set-UiStatus 'Cancelled. Nothing was changed.'
+}
+
+# ---- schedule and runs
+function Update-UiScheduleButtons {
+    foreach ($b in 'ScheduleSave', 'ScheduleTime', 'ScheduleAccount') { $ui[$b].IsEnabled = $app.Admin }
+    $ui.ScheduleRemove.IsEnabled = $app.Admin -and [bool]$app.Schedule; $ui.Elevate.Visibility = if ($app.Admin) { 'Collapsed' } else { 'Visible' }
+}
+function Show-UiSchedule {
+    $s = $app.Schedule = Get-GalSchedule; $ui.ScheduleSave.Content = if ($s) { 'Change schedule' } else { 'Create schedule' }
+    if ($s) {
+        $ui.ScheduleTime.Text = $s.Time; $ui.ScheduleAccount.Text = $s.Account
+        $ui.ScheduleText.Text = if (-not $s.Enabled) { 'The scheduled task is disabled.' } elseif ($s.Running) { 'The scheduled task is running now.' } else { "Runs every day at $($s.Time) as $($s.Account). Next run: $(if ($s.NextRun) { $s.NextRun.ToString('yyyy-MM-dd HH:mm') } else { 'not planned' })." }
+        $ui.ScheduleHint.Text = if ($s.ConfigPath -and $s.ConfigPath -ne [IO.Path]::GetFullPath($ConfigPath)) { "Attention: the task uses another configuration, $($s.ConfigPath)" }
+        elseif ($s.LastRun) { "Last run: $($s.LastRun.ToString('yyyy-MM-dd HH:mm')), $($s.LastResult)." } else { 'It has not run yet.' }
+    } elseif ($app.Admin) { $ui.ScheduleText.Text = 'There is no schedule yet.'; $ui.ScheduleHint.Text = 'The scheduled task starts all assignments once a day, also when nobody is signed in. SYSTEM or a gMSA, no password.' }
+    else { $ui.ScheduleText.Text = 'The schedule is only visible to administrators.'; $ui.ScheduleHint.Text = 'Restart the window as administrator to see, create or change it. The runs below are shown anyway.' }
+    if (-not $app.Job) { Update-UiScheduleButtons }
+}
+function Update-UiRuns {
+    $path = if ($app.Config.LogPath) { $app.Config.LogPath } else { Join-Path $env:ProgramData 'GalContactSync\Logs' }
+    $was = if ($ui.RunList.SelectedIndex -ge 0) { $app.Runs[$ui.RunList.SelectedIndex].Name }
+    $app.Runs = @(Get-GalRuns $path | Where-Object { -not $ui.RunsScheduled.IsChecked -or $_.Kind -eq 'Scheduled' })
+    $kinds = @{ Scheduled = 'scheduled'; Manual = 'started by hand'; Preview = 'preview, nothing written'; Removal = 'contacts removed'; Unknown = 'older version' }
+    $marks = @{ OK = 'OK'; Errors = 'ERRORS'; Blocked = 'BLOCKED'; Aborted = 'STOPPED'; Running = 'RUNNING'; Interrupted = 'INTERRUPTED' }
+    $ui.RunList.ItemsSource = [object[]]@($app.Runs | ForEach-Object { New-UiRow "$($_.Started.ToString('yyyy-MM-dd HH:mm'))  $($marks[$_.State])" "$($kinds[$_.Kind]). $($_.Text)" })
+    $i = [Array]::IndexOf([string[]]@($app.Runs | ForEach-Object Name), "$was"); $ui.RunList.SelectedIndex = if ($app.Runs.Count) { [Math]::Max(0, $i) } else { -1 }
+    Show-UiRun
+}
+function Show-UiRun {
+    $r = if ($ui.RunList.SelectedIndex -ge 0) { $app.Runs[$ui.RunList.SelectedIndex] }
+    # Problems first
+    $ui.RunRows.ItemsSource = if ($r) { [object[]]@($r.Rows | Sort-Object { $_.Status -eq 'OK' }, Mailbox) }
+    $ui.RunText.Text = if ($r) { $r.Text } elseif ($ui.RunsScheduled.IsChecked) { 'No scheduled run yet.' } else { 'No runs yet.' }
+}
+function Set-UiSchedule([switch]$Remove) {
+    $a = @{ ConfigPath = $ConfigPath }
+    if ($Remove) { if ((Confirm-Ui 'Remove the scheduled task? The contacts in the mailboxes stay, but are no longer updated.') -ne 'Yes') { return }; $a.Remove = $true }
+    else {
+        $a.Time = $ui.ScheduleTime.Text.Trim(); $a.Account = $ui.ScheduleAccount.Text.Trim()
+        if ($a.Time -notmatch '^([01]?\d|2[0-3]):[0-5]\d$') { Set-UiStatus 'Please enter the time as hours and minutes, for example 02:00.' Error; return }
+        if (-not $a.Account) { Set-UiStatus 'Please enter SYSTEM or a gMSA.' Error; return }
+        if (($app.Dirty -or -not (Test-Path -LiteralPath $ConfigPath)) -and -not (Save-Ui)) { return }
+    }
+    Start-UiTask $a
+}
+function Start-UiTask([hashtable]$Arguments) {
+    Start-UiShell 'Changing the schedule' 'Changing the schedule ...' { param($Script, $With) $ErrorActionPreference = 'Stop'; & $Script @With } @((Join-Path $PSScriptRoot 'Install-GalSyncTask.ps1'), $Arguments) { param($r) Show-UiSchedule; Set-UiStatus "$r" Ok } -Keep
+}
+function Restart-UiElevated {
+    if ($app.Dirty) { Set-UiStatus 'Please save your changes first.' Error; return }
+    try { Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList "-NoProfile -STA -File `"$(Join-Path $PSScriptRoot 'GalContactSync-UI.ps1')`" -ConfigPath `"$([IO.Path]::GetFullPath($ConfigPath))`""; $ui.Window.Close() }
+    catch { Set-UiStatus 'The restart as administrator was not allowed.' Error }
 }
 
 function Start-UiPreview {
@@ -467,7 +602,7 @@ function Add-UiMember([string]$Address) {
 #region ------------------------------------------------------------ events
 $ui.ProfileList.Add_SelectionChanged({ if (-not $app.Filling) { Show-UiProfile } })
 $ui.GroupList.Add_SelectionChanged({ if (-not $app.Filling) { Show-UiGroup } })
-$ui.Tabs.Add_SelectionChanged({ param($s, $e) if ($e.OriginalSource -eq $ui.Tabs -and $ui.Tabs.SelectedItem -eq $ui.TabProfiles) { Show-UiProfile } })
+$ui.Tabs.Add_SelectionChanged({ param($s, $e) if ($e.OriginalSource -eq $ui.Tabs -and $ui.Tabs.SelectedItem -eq $ui.TabProfiles) { Show-UiProfile } elseif ($e.OriginalSource -eq $ui.Tabs -and $ui.Tabs.SelectedItem -eq $ui.TabRuns) { Show-UiSchedule; Update-UiRuns } })
 $ui.ProfileAdd.Add_Click({
         $n = New-UiName 'Company contacts' @($app.Config.Profiles | ForEach-Object { $_.Name })
         $app.Config.Profiles = @($app.Config.Profiles) + @([ordered]@{ Name = $n; Recipients = @(); Contacts = @(); TargetFolder = [ordered]@{ Below = 'Contacts'; Path = 'Company contacts' }; DeleteMissing = $true; Photos = $false })
@@ -515,14 +650,19 @@ $ui.MemberSearch.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return') { if ("$($
 
 foreach ($k in 'Organization', 'TenantId', 'ClientId') { $ui[$k].Tag = $k; $ui[$k].Add_TextChanged({ if (-not $app.Filling) { $app.Config[$this.Tag] = $this.Text.Trim(); Set-UiDirty } }) }
 $comboText.AddValueChanged($ui.CertificateThumbprint, [EventHandler] { if (-not $app.Filling) { $app.Config.CertificateThumbprint = $ui.CertificateThumbprint.Text -replace '[^0-9A-Fa-f]'; Set-UiDirty; Update-UiCertHint } })
+$ui.Register.Add_Click({ Start-UiRegister }); $ui.RegisterCancel.Add_Click({ Undo-UiRegister })
+$ui.CodeOpen.Add_Click({ [Windows.Clipboard]::SetText($ui.Code.Text); Start-Process $app.CodeUri })
+$ui.ScheduleAccount.ItemsSource = [string[]]@('SYSTEM'); $ui.ScheduleSave.Add_Click({ Set-UiSchedule }); $ui.ScheduleRemove.Add_Click({ Set-UiSchedule -Remove }); $ui.Elevate.Add_Click({ Restart-UiElevated })
+$ui.RunsRefresh.Add_Click({ Show-UiSchedule; Update-UiRuns }); $ui.RunsScheduled.Add_Click({ Update-UiRuns }); $ui.RunList.Add_SelectionChanged({ Show-UiRun })
 $ui.Load.Add_Click({ Start-UiLoad }); $ui.Save.Add_Click({ $null = Save-Ui }); $ui.Preview.Add_Click({ Start-UiPreview }); $ui.Run.Add_Click({ Start-UiRun })
 $ui.Window.Add_Closing({
         param($s, $e)
-        if ($app.Job -and $app.Job.Kind -eq 'Sync') { Set-UiStatus 'Please wait until the run has finished.' Error; $e.Cancel = $true; return }
+        if ($app.Job -and ($app.Job.Kind -eq 'Sync' -or $app.Job.Keep)) { Set-UiStatus 'Please wait until this has finished.' Error; $e.Cancel = $true; return }
         if ($app.Dirty) { $a = Confirm-Ui 'Save your changes?' 'YesNoCancel'; if ($a -eq 'Cancel' -or ($a -eq 'Yes' -and -not (Save-Ui))) { $e.Cancel = $true } }
     })
 #endregion
 
+if (-not $app.Admin) { $ui.RegisterHint.Text = 'This window does not run as administrator. The certificate then goes into your user store, where the scheduled task cannot use it.' }
 Read-UiConfig
 $ui.GroupList.SelectedIndex = -1; Show-UiAll
 if ($app.Config.Groups.Count) { $ui.GroupList.SelectedIndex = 0 }

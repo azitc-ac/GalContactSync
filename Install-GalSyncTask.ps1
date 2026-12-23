@@ -43,7 +43,7 @@ foreach ($p in $PSScriptRoot, $ConfigPath, (Join-Path $PSScriptRoot 'Sync-GalCon
 }
 
 $pwsh = (Get-Process -Id $PID).Path
-$action = New-ScheduledTaskAction -Execute $pwsh -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'Sync-GalContacts.ps1')`" -ConfigPath `"$ConfigPath`"" -WorkingDirectory $PSScriptRoot
+$action = New-ScheduledTaskAction -Execute $pwsh -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'Sync-GalContacts.ps1')`" -ConfigPath `"$ConfigPath`" -Scheduled" -WorkingDirectory $PSScriptRoot
 $trigger = New-ScheduledTaskTrigger -Daily -At $Time
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 20)
 $principal = if ($Account -eq 'SYSTEM') { New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest } else { New-ScheduledTaskPrincipal -UserId $Account -LogonType Password }

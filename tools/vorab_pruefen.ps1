@@ -43,6 +43,8 @@ $pwsh = (Get-Process -Id $PID).Path
 $runs = @(
     @{ Name = 'Tests'; Args = @('-File', 'tests/Test-GalSync.ps1') }
     @{ Name = 'Gegenproben'; Args = @('-File', 'tests/Test-GalSync.ps1', '-Mutate') }
+    @{ Name = 'Einrichtung'; Args = @('-File', 'tests/Test-GalSetup.ps1') }
+    @{ Name = 'Gegenproben Einrichtung'; Args = @('-File', 'tests/Test-GalSetup.ps1', '-Mutate') }
     @{ Name = 'Fenster'; Args = @('-STA', '-File', 'tests/Test-GalUi.ps1') }
     @{ Name = 'Gegenproben Fenster'; Args = @('-STA', '-File', 'tests/Test-GalUi.ps1', '-Mutate') }
 )

@@ -1,5 +1,20 @@
 # Betrieb und Fehlersuche
 
+## Läufe ansehen
+
+**Schedule and runs** in der Oberfläche listet die letzten 60 Läufe, neueste zuerst, wahlweise nur die geplanten. Rechts stehen die Postfächer des gewählten Laufs, Probleme oben.
+
+| Anzeige | Bedeutung |
+|---|---|
+| `OK` | alles in Ordnung |
+| `ERRORS` | mindestens ein Postfach mit Fehler |
+| `BLOCKED` | Sicherheitsbremse, siehe unten |
+| `STOPPED` | Abbruch mit Grund, z. B. Zertifikat nicht gefunden |
+| `INTERRUPTED` | ohne Ende abgebrochen, z. B. durch einen Neustart |
+| `RUNNING` | arbeitet noch |
+
+Ein Fehler in der Konfigurationsdatei verhindert den Start, dann fehlt der Lauf in der Liste. Der Zeitplan darüber zeigt trotzdem „with errors“.
+
 ## Protokoll
 
 Jeder Lauf schreibt eine CSV-Datei `GalContactSync_<Datum>_<Uhrzeit>.csv` in den `LogPath`, eine Zeile je Postfach und Profil:
@@ -18,7 +33,7 @@ Jeder Lauf schreibt eine CSV-Datei `GalContactSync_<Datum>_<Uhrzeit>.csv` in den
 | `Former` | Postfach ist nicht mehr Empfänger, die Kontakte werden entfernt |
 | `Throttled` | wie oft Microsoft gebremst hat |
 
-Die Protokolle werden nicht automatisch gelöscht. `served-mailboxes.json` im selben Ordner **nicht löschen**: Ohne diese Datei weiß das Skript nicht mehr, wo es früher Kontakte angelegt hat, und kann dort nicht aufräumen.
+Daneben liegt `GalContactSync_<Datum>_<Uhrzeit>.json` mit Art, Beginn, Ende, Rückgabewert und Abbruchgrund. Die Protokolle werden nicht automatisch gelöscht. `served-mailboxes.json` im selben Ordner **nicht löschen**: Ohne diese Datei weiß das Skript nicht mehr, wo es früher Kontakte angelegt hat, und kann dort nicht aufräumen.
 
 ## Überwachen
 
@@ -44,7 +59,9 @@ Ist die Quelle ganz leer, greift die Bremse immer.
 
 Läuft es ab, scheitert jeder Lauf bei der Anmeldung. Eine Erinnerung einrichten, das Skript warnt nicht vorher.
 
-1. Neues Zertifikat anlegen und zusätzlich zum alten in der App hochladen ([Einrichtung](einrichtung.md), Schritte 2 und 3).
+Am einfachsten **Connection > Register app**, als Administrator: Ist das Zertifikat höchstens noch 30 Tage gültig, legt das Fenster ein neues an und ergänzt es in der App. Danach speichern. Von Hand:
+
+1. Neues Zertifikat anlegen und zusätzlich zum alten in der App hochladen ([Einrichtung](einrichtung.md), Schritte 3 und 4).
 2. Neuen Fingerabdruck unter **Connection** eintragen und speichern. Bei einem gMSA das Leserecht auf den Schlüssel vergeben.
 3. Einen Lauf abwarten, dann das alte Zertifikat in der App und auf dem Rechner entfernen.
 
@@ -53,7 +70,7 @@ Läuft es ab, scheitert jeder Lauf bei der Anmeldung. Eine Erinnerung einrichten
 | Meldung | Ursache und Abhilfe |
 |---|---|
 | `Certificate … not found in the computer or user store` | Falscher Fingerabdruck, oder das Zertifikat liegt im Speicher eines anderen Benutzers |
-| `No access to the private key of certificate …` | Das Konto darf den Schlüssel nicht lesen, siehe Einrichtung, Schritt 7 |
+| `No access to the private key of certificate …` | Das Konto darf den Schlüssel nicht lesen, siehe Einrichtung, Schritt 8 |
 | HTTP 403 bei einem Postfach | Kein Schreibrecht. Bei der Begrenzung auf eine Gruppe: Postfach ist kein direktes Mitglied, oder die Änderung ist jünger als 2 Stunden |
 | `Another run with this configuration is still active` | Der vorige Lauf arbeitet noch |
 | `… does not exist in Exchange Online` | Eine feste Adresse in einer Gruppe gibt es nicht mehr. Aus der Gruppe nehmen |

@@ -2,7 +2,7 @@
 
 Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Online-Postfächer und hält sie aktuell. So stehen die Kolleginnen und Kollegen auch im Handy.
 
-**Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern, Fotos, 5.000 Kontakte in einem Postfach und die Begrenzung auf die Zielgruppe. Noch nicht ausprobiert: die Einrichtung als geplante Aufgabe und viele große Postfächer gleichzeitig.
+**Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern, Fotos, 5.000 Kontakte in einem Postfach und die Begrenzung auf die Zielgruppe. Noch nicht ausprobiert: „Register app“ und die geplante Aufgabe gegen einen echten Tenant, viele große Postfächer gleichzeitig.
 
 ![Zuweisung im Fenster](docs/bilder/zuweisung.png)
 
@@ -31,7 +31,7 @@ Ein deaktiviertes Konto steht weiter in der GAL, solange es nicht ausgeblendet o
 ## Voraussetzungen
 
 - PowerShell 7.4 oder neuer und das Modul `ExchangeOnlineManagement` ab 3.6.0
-- App-Registrierung mit Zertifikat (kein Kennwort). In Entra zugestimmt: `User.Read.All`, `OrgContact.Read.All`, `GroupMember.Read.All`, `Exchange.ManageAsApp`, dazu eine Rolle mit Leserecht auf Empfänger
+- App-Registrierung mit Zertifikat (kein Kennwort). „Register app“ in der Oberfläche legt sie an, von Hand geht es auch ([Einrichtung](docs/einrichtung.md)). In Entra zugestimmt: `User.Read.All`, `OrgContact.Read.All`, `GroupMember.Read.All`, `Exchange.ManageAsApp`, dazu eine Rolle mit Leserecht auf Empfänger
 - Dazu das Schreibrecht für Kontakte, auf einem von zwei Wegen:
 
 **Einfach: alle Postfächer.** In Entra zusätzlich `Contacts.ReadWrite` zustimmen. Die App darf dann in allen Postfächern Kontakte lesen und schreiben, auch die privaten, aber keine Mails und keine Termine. Weitere Postfachrechte braucht sie nicht.
@@ -53,9 +53,10 @@ Es zählen nur direkte Mitglieder der Gruppe. Änderungen wirken nach 30 Minuten
 pwsh -File .\GalContactSync-UI.ps1
 ```
 
-- **Connection:** Anmeldung der App eintragen, dann „Load people“. Das liest nur.
+- **Connection:** „Register app“ legt die App samt Zertifikat und Berechtigungen an und füllt die Felder aus. Dann „Load people“, das liest nur.
 - **Groups:** Gruppen anlegen, fest oder nach Regel. Rechts steht sofort, wer gerade dazugehört.
 - **Who gets what:** Empfängergruppen, Kontaktgruppen und Ordner wählen. Ein Satz fasst zusammen, wie viele Postfächer wie viele Kontakte bekommen.
+- **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
 - **Preview** zeigt je Postfach, was sich ändern würde, auch vor dem Speichern. **Run now** schreibt.
 
 Das Fenster bearbeitet dieselbe Konfigurationsdatei wie das Skript und braucht Windows. Beim Speichern gehen Kommentare in der Datei verloren, die vorige Fassung bleibt als `.bak`. Nicht im Fenster: `Types`, `Fields`, `-AllowMassDelete` und die allgemeinen Einstellungen. Sie bleiben beim Speichern erhalten.
@@ -76,10 +77,13 @@ Copy-Item GalContactSync.config.example.psd1 GalContactSync.config.psd1   # dann
 | `-RemoveProfile` | Kontakte des Profils aus allen versorgten Postfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist. Übergeordnete Ordner aus `Path` bleiben |
 | `-AllowMassDelete` | Sicherheitsbremse für diesen Lauf aufheben |
 | `-WhatIf` | Vorschau je Postfach |
+| `-Scheduled` | setzt die geplante Aufgabe, damit die Laufliste die Herkunft zeigt |
 
 Rückgabewert: 0 = alles in Ordnung, 1 = Fehler, 2 = Sicherheitsbremse hat Löschungen verhindert.
 
 ## Täglich laufen lassen
+
+In der Oberfläche unter **Schedule and runs** oder als Skript:
 
 ```powershell
 .\Install-GalSyncTask.ps1 -Time 03:30                  # als SYSTEM
@@ -101,7 +105,7 @@ Unbekannte Einstellungen brechen den Lauf ab.
 | `SafetyMinRatio` | Standard 0.9: Fielen mehr als 10 % der Kontakte weg, wird nichts gelöscht |
 | `SafetyFreeDeletes` | Standard 5: So viele Löschungen sind immer erlaubt, außer die Quelle ist leer |
 | `MaxParallelMailboxes` | Standard 8, höchstens 32 |
-| `LogPath` | Ordner für die Protokolle (CSV, eine Zeile je Postfach). Dort liegt auch `served-mailboxes.json` mit den bisher versorgten Postfächern, nicht löschen |
+| `LogPath` | Ordner für die Protokolle (je Lauf eine CSV mit einer Zeile je Postfach und eine JSON mit Beginn, Ende und Ergebnis). Standard `C:\ProgramData\GalContactSync\Logs`. Dort liegt auch `served-mailboxes.json` mit den bisher versorgten Postfächern, nicht löschen |
 
 Je Gruppe. Was zutrifft, wird zusammengezählt. Jede Gruppe lässt sich für Empfänger und für Kontakte verwenden:
 

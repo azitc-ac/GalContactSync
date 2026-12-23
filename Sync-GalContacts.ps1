@@ -23,6 +23,8 @@
     Overrides the safety brake for this run.
 .PARAMETER WhatIf
     Shows per mailbox what would be created, changed and deleted. Writes nothing.
+.PARAMETER Scheduled
+    Set by the scheduled task, so that the list of runs shows where a run came from.
 
 .EXAMPLE
     .\Sync-GalContacts.ps1 -WhatIf
@@ -36,7 +38,8 @@ param(
     [string[]]$Mailbox,
     [Parameter(ParameterSetName = 'Remove', Mandatory)][string]$RemoveProfile,
     [Parameter(ParameterSetName = 'Sync')][switch]$AllowMassDelete,
-    [switch]$WhatIf
+    [switch]$WhatIf,
+    [switch]$Scheduled
 )
 $ErrorActionPreference = 'Stop'
 $functions = Join-Path $PSScriptRoot 'GalSync-Functions.ps1'
@@ -49,6 +52,16 @@ $profiles = @($config.Profiles | Where-Object { -not $wanted.Count -or $_.Name -
 
 $null = New-Item -ItemType Directory -Path $config.LogPath -Force
 $log = Join-Path $config.LogPath ("GalContactSync_{0:yyyyMMdd_HHmmss}.csv" -f (Get-Date))
+# Start and result of the run for the list in the window. Written at the start, so an interrupted run is visible too.
+$run = [ordered]@{
+    Kind = $(if ($WhatIf) { 'Preview' } elseif ($RemoveProfile) { 'Removal' } elseif ($Scheduled) { 'Scheduled' } else { 'Manual' })
+    Started = (Get-Date).ToString('o'); Finished = $null; ExitCode = $null; Error = ''; ProcessId = $PID
+}
+function Save-GalRun { [IO.File]::WriteAllText([IO.Path]::ChangeExtension($log, '.json'), ($run | ConvertTo-Json)) }
+function Complete-GalRun([int]$Code, [string]$Message) { $run.Finished = (Get-Date).ToString('o'); $run.ExitCode = $Code; $run.Error = $Message; Save-GalRun }
+Save-GalRun
+trap { Complete-GalRun 1 $_.Exception.Message; break }
+
 $context = @{ TenantId = $config.TenantId; ClientId = $config.ClientId; Thumbprint = $config.CertificateThumbprint }
 $script:GalContext = @{ TenantId = $config.TenantId; ClientId = $config.ClientId; Thumbprint = $config.CertificateThumbprint; Token = $null; Throttled = 0 }
 
@@ -162,6 +175,6 @@ try {
     $lock.ReleaseMutex(); $lock.Dispose()
 }
 Write-Host "Log: $log"
-if (@($results | Where-Object Status -EQ 'ERROR').Count) { exit 1 }
-if (@($results | Where-Object Status -EQ 'BLOCKED').Count) { exit 2 }
-exit 0
+$code = if (@($results | Where-Object Status -EQ 'ERROR').Count) { 1 } elseif (@($results | Where-Object Status -EQ 'BLOCKED').Count) { 2 } else { 0 }
+Complete-GalRun $code ''
+exit $code

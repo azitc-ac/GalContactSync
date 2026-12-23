@@ -23,6 +23,15 @@ if ($Mutate) {
         , @('assignment stays if removing the contacts failed', 'if ($Code -eq 0) { Remove-UiProfileEntry', 'if ($true) { Remove-UiProfileEntry')
         , @('unsaved changes: closing asks', 'if ($app.Dirty) { $a = Confirm-Ui', 'if ($false) { $a = Confirm-Ui')
         , @('two conditions for the same field are refused', 'if ($r.Contains($new))', 'if ($false)')
+        , @('registration asks before it changes anything', 'if ((Confirm-Ui $text) -ne ''Yes'') { Set-UiStatus ''Nothing was changed.''; return }', '$null = Confirm-Ui $text')
+        , @('registration warns about another tenant', 'if ($app.Config.TenantId -and $p.TenantId -ne $app.Config.TenantId)', 'if ($false)')
+        , @('window stays open while the app is registered', '-or $app.Job.Keep)', ')')
+        , @('schedule saves the configuration first', 'if (($app.Dirty -or -not (Test-Path -LiteralPath $ConfigPath)) -and -not (Save-Ui)) { return }', '')
+        , @('wrong time is refused', 'if ($a.Time -notmatch', 'if ($false -and $a.Time -notmatch')
+        , @('removing the schedule asks', 'are no longer updated.'') -ne ''Yes'')', 'are no longer updated.'') -eq ''x'')')
+        , @('without administrator rights the schedule cannot be changed', '$ui[$b].IsEnabled = $app.Admin }', '$ui[$b].IsEnabled = $true }')
+        , @('schedule of another configuration is noticed', 'if ($s.ConfigPath -and $s.ConfigPath -ne', 'if ($false -and $s.ConfigPath -ne')
+        , @('problems are listed first', 'Sort-Object { $_.Status -eq ''OK'' }, Mailbox', 'Sort-Object Mailbox')
     )
     $text = [IO.File]::ReadAllText($Script); $made = [Collections.Generic.List[string]]::new()
     try {
@@ -47,8 +56,8 @@ function All($Element, [type]$Type) { foreach ($c in [Windows.LogicalTreeHelper]
 function Picture([string]$Name) {
     if (-not $Pictures) { return }
     $w = $ui.Window; $root2 = $w.Content; $size = [Windows.Size]::new(1104, 741)
-    $root2.Measure($size); $root2.Arrange([Windows.Rect]::new($size)); $root2.UpdateLayout(); $w.Dispatcher.Invoke([Action] { }, 'ContextIdle'); $root2.UpdateLayout()
-    $v = [Windows.Media.DrawingVisual]::new(); $d = $v.RenderOpen(); $d.DrawRectangle($w.Background, $null, [Windows.Rect]::new($size)); $d.DrawRectangle([Windows.Media.VisualBrush]::new($root2), $null, [Windows.Rect]::new(16, 16, 1072, 709)); $d.Close()
+    $root2.Measure($size); $root2.Arrange([Windows.Rect]::new($size)); $root2.UpdateLayout(); $w.Dispatcher.Invoke([Action] { }, 'ContextIdle'); $root2.InvalidateMeasure(); $root2.Measure($size); $root2.Arrange([Windows.Rect]::new($size))
+    $v = [Windows.Media.DrawingVisual]::new(); $d = $v.RenderOpen(); $d.DrawRectangle($w.Background, $null, [Windows.Rect]::new($size)); $brush = [Windows.Media.VisualBrush]::new($root2); $brush.ViewboxUnits = 'Absolute'; $brush.Viewbox = [Windows.Rect]::new(16, 16, 1072, 709); $d.DrawRectangle($brush, $null, [Windows.Rect]::new(16, 16, 1072, 709)); $d.Close()
     $b = [Windows.Media.Imaging.RenderTargetBitmap]::new(1104, 741, 96, 96, 'Pbgra32'); $b.Render($v)
     $e = [Windows.Media.Imaging.PngBitmapEncoder]::new(); $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($b)); $s = [IO.File]::Create((Join-Path $Pictures "$Name.png")); try { $e.Save($s) } finally { $s.Dispose() }
 }
@@ -121,7 +130,67 @@ try {
     Check 'assignment stays if removing the contacts failed' ($app.Config.Profiles.Count -eq 1)
     if ($script:started) { & $script:started.Done 0 }
     Check 'assignment is gone after removing the contacts' ($app.Config.Profiles.Count -eq 0)
+
+    # ---- registration. Nothing runs in the background here, only what would be started is recorded.
+    function Start-UiShell($Title, $Text, $Script, $With, $Done, $Failed, [switch]$Keep) { $script:shell = @{ Title = $Title; With = $With; Done = $Done; Failed = $Failed; Keep = [bool]$Keep } }
+    $ui.Tabs.SelectedItem = $ui.TabConnection; $script:shell = $null; Click $ui.Register
+    & $script:shell.Done ([pscustomobject]@{ user_code = 'ABCD1234'; verification_uri = 'https://login.microsoft.com/device'; device_code = 'd'; interval = 5; expires_in = 900 })
+    Check 'the code is shown' ($ui.Code.Text -eq 'ABCD1234' -and $ui.CodePanel.Visibility -eq 'Visible' -and $ui.CodeText.Text -match 'login.microsoft.com')
+    Picture '4-register'
+    $found = { param($Tenant) [pscustomobject]@{ Token = 't'; Plan = [pscustomobject]@{ TenantId = $Tenant; TenantName = 'Contoso'; Organization = 'contoso.onmicrosoft.com'; App = $null } } }
+    $signedIn = $script:shell.Done; $script:shell = $null; $script:asked.Clear(); $script:answer = 'No'; & $signedIn (& $found 't')
+    Check 'registration asks before it changes anything' ($script:asked.Count -eq 1 -and -not $script:shell -and $script:asked[0] -match 'Contoso' -and $script:asked[0] -match 'all mailboxes')
+    Check 'the code is gone after the sign-in' ($ui.CodePanel.Visibility -eq 'Collapsed')
+    & $signedIn (& $found 'other')
+    Check 'registration warns about another tenant' ($script:asked[1] -match '^ATTENTION' -and $script:asked[0] -notmatch 'ATTENTION')
+    Tick $ui.AllMailboxes $false; & $signedIn (& $found 't'); Tick $ui.AllMailboxes $true
+    Check 'limited registration does not ask for all mailboxes' ($script:asked[2] -notmatch 'all mailboxes')
+    $script:answer = 'Yes'; & $signedIn (& $found 't')
+    $app.Job = @{ Kind = 'Shell'; Keep = $script:shell.Keep }; $e = [ComponentModel.CancelEventArgs]::new(); $script:answer = 'No'
+    $ui.Window.GetType().GetMethod('OnClosing', [Reflection.BindingFlags]'NonPublic,Instance').Invoke($ui.Window, @($e)); $app.Job = $null
+    Check 'window stays open while the app is registered' $e.Cancel
+    & $script:shell.Done ([pscustomobject]@{ TenantId = 't2'; Organization = 'fabrikam.onmicrosoft.com'; ClientId = 'c2'; Thumbprint = 'EE11'; Done = @('app created'); Note = 'Note' })
+    Check 'registration fills in the connection' ($app.Config.TenantId -eq 't2' -and $app.Config.ClientId -eq 'c2' -and $app.Config.Organization -eq 'fabrikam.onmicrosoft.com' -and $app.Config.CertificateThumbprint -eq 'EE11' -and $app.Dirty)
+    Check 'registration says what it did' ($ui.RegisterHint.Text -eq 'Done: app created. Note')
+
+    # ---- schedule and runs
+    $script:task = $null; function Get-GalSchedule { $script:task }
+    $logs = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "galruns-$([guid]::NewGuid())"); $app.Config.LogPath = $logs.FullName
+    $row = { param($m, $s, $n) [pscustomobject]@{ Mailbox = $m; Profile = 'Company'; Created = $n; Updated = 1; Deleted = 0; Unchanged = 40; Status = $s; Message = $(if ($s -ne 'OK') { 'Graph 403 ErrorAccessDenied' }) } }
+    $file = { param($n, $Kind, $Code, $Rows, $Err = '') @{ Kind = $Kind; Finished = '2026-05-04T02:10:00'; ExitCode = $Code; Error = $Err; ProcessId = 0 } | ConvertTo-Json | Set-Content "$logs\GalContactSync_$n.json"; if ($Rows) { $Rows | Export-Csv "$logs\GalContactSync_$n.csv" } }
+    & $file '20260502_020000' Scheduled 0 @((& $row 'anna@contoso.com' OK 41), (& $row 'bert@contoso.com' OK 41))
+    & $file '20260503_020000' Scheduled 1 $null 'Certificate not found'
+    & $file '20260503_091500' Manual 0 @(, (& $row 'anna@contoso.com' OK 0))
+    & $file '20260504_020000' Scheduled 1 @((& $row 'anna@contoso.com' OK 0), (& $row 'bert@contoso.com' ERROR 0), (& $row 'carla@contoso.com' OK 2))
+    $app.Admin = $false; $ui.Tabs.SelectedItem = $ui.TabRuns
+    Check 'without administrator rights the schedule cannot be changed' (-not $ui.ScheduleSave.IsEnabled -and -not $ui.ScheduleRemove.IsEnabled -and $ui.Elevate.Visibility -eq 'Visible' -and $ui.ScheduleText.Text -match 'administrators')
+    Check 'runs are shown, newest first' ($ui.RunList.Items.Count -eq 4 -and $ui.RunList.Items[0].Title -eq '2026-05-04 02:00  ERRORS' -and $ui.RunText.Text -match '1 with errors')
+    Check 'problems are listed first' ($ui.RunRows.Items.Count -eq 3 -and $ui.RunRows.Items[0].Mailbox -eq 'bert@contoso.com')
+    $ui.RunList.SelectedIndex = 2
+    Check 'stopped run names the reason' ($ui.RunText.Text -eq 'Stopped: Certificate not found' -and $ui.RunRows.Items.Count -eq 0)
+    Tick $ui.RunsScheduled $true
+    Check 'only scheduled runs, selection stays' ($ui.RunList.Items.Count -eq 3 -and $ui.RunText.Text -match 'Certificate')
+    Tick $ui.RunsScheduled $false
+
+    $app.Admin = $true; Click $ui.RunsRefresh
+    Check 'administrator can create a schedule' ($ui.ScheduleSave.IsEnabled -and $ui.ScheduleSave.Content -eq 'Create schedule' -and $ui.Elevate.Visibility -eq 'Collapsed' -and -not $ui.ScheduleRemove.IsEnabled)
+    $script:saved = 0; function Save-Ui { $script:saved++; $true }
+    $script:shell = $null; $ui.ScheduleTime.Text = '25:00'; Click $ui.ScheduleSave
+    Check 'wrong time is refused' (-not $script:shell -and $ui.Status.Text -match '02:00')
+    $ui.ScheduleTime.Text = '03:30'; $app.Dirty = $true; Click $ui.ScheduleSave
+    Check 'schedule saves the configuration first' ($script:saved -eq 1)
+    Check 'schedule is created with time and account' ($script:shell.With[1].Time -eq '03:30' -and $script:shell.With[1].Account -eq 'SYSTEM' -and $script:shell.With[1].ConfigPath -eq $tmp)
+    $script:task = [pscustomobject]@{ Time = '03:30'; Account = 'SYSTEM'; ConfigPath = $tmp; Enabled = $true; Running = $false; NextRun = [datetime]'2026-05-05T03:30'; LastRun = [datetime]'2026-05-04T03:30'; LastResult = 'with errors' }
+    & $script:shell.Done "Task 'GalContactSync' created"
+    Check 'schedule shows next and last run' ($ui.ScheduleText.Text -match '03:30 as SYSTEM.*2026-05-05 03:30' -and $ui.ScheduleHint.Text -match '2026-05-04 03:30, with errors' -and $ui.ScheduleSave.Content -eq 'Change schedule')
+    $ui.RunList.SelectedIndex = 0; Picture '5-runs'
+    $script:shell = $null; $script:answer = 'No'; Click $ui.ScheduleRemove
+    Check 'removing the schedule asks' (-not $script:shell)
+    $script:answer = 'Yes'; Click $ui.ScheduleRemove
+    Check 'schedule can be removed' ($script:shell.With[1].Remove)
+    $script:task.ConfigPath = 'D:\other.psd1'; Click $ui.RunsRefresh
+    Check 'schedule of another configuration is noticed' ($ui.ScheduleHint.Text -match 'other.psd1')
 } catch { Check "no error: $($_.Exception.Message) $($_.ScriptStackTrace)" $false }
-finally { Remove-Item $tmp, "$tmp.bak" -ErrorAction SilentlyContinue }
+finally { Remove-Item $tmp, "$tmp.bak" -ErrorAction SilentlyContinue; if ($logs) { Remove-Item $logs -Recurse -Force } }
 "  $pass passed, $fail failed"
 exit [int][bool]$fail
