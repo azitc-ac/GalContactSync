@@ -6,11 +6,15 @@ Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Onlin
 
 ## So arbeitet es
 
-- Exchange Online bestimmt, **wer** übernommen wird: ganze GAL, eine Adressliste oder ein Filter. Ausgeblendete Empfänger fehlen.
+- Personen werden zu **Gruppen** zusammengefasst: fest, nach Regeln wie Company = Contoso, aus vorhandenen Verteilern oder alle.
+- Ein **Profil** weist zu: Wer (Gruppen) bekommt welche Kontakte (Gruppen) in welchen Ordner. Der Ordner wird angelegt, wenn er fehlt.
+- Ausgeblendete Empfänger werden nie zu Kontakten.
 - Microsoft Graph liefert die Felder und schreibt die Kontakte.
 - Eigene Kontakte erkennt das Skript an versteckten Kennzeichen im Kontakt. Alles andere im Ordner fasst es nie an.
 - Die GAL gewinnt: Ändert oder löscht jemand einen übernommenen Kontakt, stellt der nächste Lauf ihn wieder her.
 - Wer aus der Quelle verschwindet, verschwindet beim nächsten Lauf auch aus den Postfächern, z. B. nach dem Ausscheiden. Abschaltbar mit `DeleteMissing`.
+- Wer nicht mehr Empfänger ist, z. B. nach einem Firmenwechsel, verliert die übernommenen Kontakte. Auch das hängt an `DeleteMissing`.
+- Ein geänderter Zielordner zieht um: Die Kontakte verschwinden aus dem alten und entstehen im neuen.
 - Gelöschte Kontakte landen nicht in „Gelöschte Elemente“, sie sind sofort weg.
 - Sicherheitsbremse: Schrumpft die Quelle auffällig, wird nichts gelöscht. Nach einem echten Personalabbau einmal mit `-AllowMassDelete` starten.
 
@@ -20,7 +24,11 @@ Ein deaktiviertes Konto steht weiter in der GAL, solange es nicht ausgeblendet o
 
 - PowerShell 7.4 oder neuer und das Modul `ExchangeOnlineManagement` ab 3.6.0
 - App-Registrierung mit Zertifikat (kein Kennwort). In Entra zugestimmt: `User.Read.All`, `OrgContact.Read.All`, `GroupMember.Read.All`, `Exchange.ManageAsApp`, dazu eine Rolle mit Leserecht auf Empfänger
-- `Contacts.ReadWrite` **nicht** in Entra erteilen, sonst gilt es für alle Postfächer. Das Skript bricht dann ab. Stattdessen in Exchange Online auf die Zielgruppe begrenzen:
+- Dazu das Schreibrecht für Kontakte, auf einem von zwei Wegen:
+
+**Einfach: alle Postfächer.** In Entra zusätzlich `Contacts.ReadWrite` zustimmen. Die App darf dann in allen Postfächern Kontakte lesen und schreiben, auch die privaten, aber keine Mails und keine Termine. Weitere Postfachrechte braucht sie nicht.
+
+**Enger: nur eine Gruppe von Postfächern.** `Contacts.ReadWrite` in Entra **nicht** erteilen (es würde die Begrenzung aufheben), sondern in Exchange Online:
 
 ```powershell
 New-ServicePrincipal -AppId <ClientId> -ObjectId <Objekt-ID der Unternehmensanwendung> -DisplayName GalContactSync
@@ -29,7 +37,7 @@ New-ManagementScope -Name GalSync-Targets -RecipientRestrictionFilter "MemberOfG
 New-ManagementRoleAssignment -App <ClientId> -Role 'Application Contacts.ReadWrite' -CustomResourceScope GalSync-Targets
 ```
 
-Es zählen nur direkte Mitglieder der Gruppe. Änderungen wirken nach 30 Minuten bis 2 Stunden.
+Es zählen nur direkte Mitglieder der Gruppe. Änderungen wirken nach 30 Minuten bis 2 Stunden. Postfächer, die aus der Gruppe fallen, kann das Skript nicht mehr aufräumen.
 
 ## Aufruf
 
@@ -43,8 +51,8 @@ Copy-Item GalContactSync.config.example.psd1 GalContactSync.config.psd1   # dann
 |---|---|
 | `-ConfigPath` | andere Konfigurationsdatei |
 | `-ProfileName` | nur diese Profile |
-| `-Mailbox` | nur diese Zielpostfächer |
-| `-RemoveProfile` | Kontakte des Profils aus den Zielpostfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist. Übergeordnete Ordner aus `Path` bleiben |
+| `-Mailbox` | nur diese Postfächer |
+| `-RemoveProfile` | Kontakte des Profils aus allen versorgten Postfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist. Übergeordnete Ordner aus `Path` bleiben |
 | `-AllowMassDelete` | Sicherheitsbremse für diesen Lauf aufheben |
 | `-WhatIf` | Vorschau je Postfach |
 
@@ -67,25 +75,36 @@ Unbekannte Einstellungen brechen den Lauf ab.
 | Einstellung | Bedeutung |
 |---|---|
 | `TenantId`, `ClientId`, `CertificateThumbprint`, `Organization` | Anmeldung der App. Das Zertifikat liegt im Speicher des Computers oder des Benutzers |
-| `Profiles` | Liste der Profile, je eine Quelle und ein Zielordner |
+| `Groups` | Liste der Gruppen, siehe unten |
+| `Profiles` | Liste der Zuweisungen, siehe unten |
 | `SafetyMinRatio` | Standard 0.9: Fielen mehr als 10 % der Kontakte weg, wird nichts gelöscht |
 | `SafetyFreeDeletes` | Standard 5: So viele Löschungen sind immer erlaubt, außer die Quelle ist leer |
 | `MaxParallelMailboxes` | Standard 8, höchstens 32 |
-| `LogPath` | Ordner für die Protokolle (CSV, eine Zeile je Postfach) |
+| `LogPath` | Ordner für die Protokolle (CSV, eine Zeile je Postfach). Dort liegt auch `served-mailboxes.json` mit den bisher versorgten Postfächern, nicht löschen |
+
+Je Gruppe. Was zutrifft, wird zusammengezählt. Jede Gruppe lässt sich für Empfänger und für Kontakte verwenden:
+
+| Einstellung | Bedeutung |
+|---|---|
+| `Name` | eindeutiger Name |
+| `Members` | feste Personen, als Adresse |
+| `Rules` | Regeln, z. B. `@{ Company = 'Contoso'; Department = 'IT' }`. Innerhalb einer Regel muss alles zutreffen, von mehreren Regeln eine. `*` ist Platzhalter. Felder: Company, Department, Title, Office, City, State, Country, CustomAttribute1 bis CustomAttribute15 |
+| `MembersOf` | Mitglieder vorhandener Gruppen mit Mailadresse, auch verschachtelter |
+| `AddressLists` | Adresslisten, z. B. `All Contacts` |
+| `All` | `$true`: alle |
+| `Exclude` | Adressmuster, die nie dazugehören, z. B. `svc-*@contoso.com` |
 
 Je Profil:
 
 | Einstellung | Bedeutung |
 |---|---|
 | `Name` | eindeutiger Name. Nach dem ersten Lauf nicht mehr ändern, er kennzeichnet die Kontakte |
-| `Source` | genau eines von `GAL` (`$true`), `AddressList` (Name, z. B. `All Contacts`; es zählt, wer in Exchange wirklich in der Liste steht) oder `Filter` (OPATH) |
-| `Types` | Empfängertypen, Standard `UserMailbox`, `MailUser`, `MailContact` |
-| `Exclude` | Adressmuster, die fehlen sollen, z. B. `svc-*@contoso.com` |
-| `TargetGroup` | Zielpostfächer = direkte Mitglieder dieser Gruppe |
-| `TargetMailboxes` | Zielpostfächer einzeln |
+| `Recipients` | Gruppen, deren Postfächer die Kontakte bekommen |
+| `Contacts` | Gruppen, die zu Kontakten werden |
+| `Types` | welche Empfängertypen Kontakte werden, Standard `UserMailbox`, `MailUser`, `MailContact` |
 | `TargetFolder` | Zielordner aus `Below` und `Path`, siehe unten |
 | `Fields` | `Standard` oder eine Liste: givenName, surname, displayName, mail, companyName, department, jobTitle, officeLocation, businessPhone, mobilePhone, street, postalCode, city, state, country |
-| `DeleteMissing` | Standard `$true`: Kontakte löschen, die nicht mehr in der Quelle stehen. `$false`: Sie bleiben und erscheinen im Protokoll als `Obsolete` |
+| `DeleteMissing` | Standard `$true`: Kontakte löschen, die nicht mehr in den Gruppen stehen. `$false`: Sie bleiben und erscheinen im Protokoll als `Obsolete` |
 | `Photos` | Standard `$false`. `$true`: Profilfotos der Benutzer mitkopieren (240 x 240). Mail-Kontakte haben keine |
 | `Category` | sichtbare Kategorie in Outlook, optional |
 

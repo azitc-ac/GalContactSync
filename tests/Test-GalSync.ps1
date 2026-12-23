@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 if ($Mutate) {
     # Name of the check that must fail, text to replace, replacement
     $cases = @(
-        , @('hidden recipient', 'if ($r.HiddenFromAddressListsEnabled) { continue }', '')
+        , @('hidden recipient', ' -and -not $r.HiddenFromAddressListsEnabled) { $r }', ') { $r }')
         , @('own contact without marker stays', '{ $plan.Foreign++; continue }', '{ $plan.Foreign++; if (-not $id) { $plan.Delete.Add($c) }; continue }')
         , @('other profile stays', ' -or (Get-GalMarker $c ''Profile'') -cne $ProfileName) {', ') {')
         , @('change by the user is overwritten', ' -or (Get-GalHash (ConvertFrom-GalContact $c $Fields)) -ne $want) {', ') {')
@@ -26,9 +26,23 @@ if ($Mutate) {
         , @('nothing goes to Deleted Items', 'Invoke-GalGraph POST "$url/$($c.id)/permanentDelete"', 'Invoke-GalGraph DELETE "$url/$($c.id)"')
         , @('network error: POST is not repeated', 'if ($Method -eq ''POST'' -or $try -ge $MaxTries) { throw }', 'if ($try -ge $MaxTries) { throw }')
         , @('network error: GET is repeated', 'if ($Method -eq ''POST'' -or $try -ge $MaxTries) { throw }', 'throw')
-        , @('address list: only members', '$list -in @($_.AddressListMembership | ForEach-Object { "$_" })', '$true')
-        , @('address list: unknown name stops', 'if (-not $members.Count) { throw', 'if ($false) { throw')
-        , @('tenant-wide write permission stops', 'if (''Contacts.ReadWrite'' -in @($claims.roles))', 'if ($false)')
+        , @('address list: only members', 'Where-Object { $_ -in $lists }', 'Where-Object { $true }')
+        , @('address list: unknown name stops', 'if (-not $seen[$l]) { throw', 'if ($false) { throw')
+        , @('certificate is not read through the Cert: drive', '$cert = Get-GalCertificate $Thumbprint', '$cert = Get-Item "Cert:\CurrentUser\My\$Thumbprint"')
+        , @('empty rule value stops', 'Assert-GalKeys $r @($script:GalRuleFields.Keys) @($r.Keys)', 'Assert-GalKeys $r @($script:GalRuleFields.Keys) @()')
+        , @('rule: all conditions must match', '-notlike $pattern) { return $false }', '-like $pattern) { return $true }')
+        , @('rule: brackets are taken literally', '[WildcardPattern]::Escape($Rule[$k]).Replace(''`*'', ''*'')', '$Rule[$k]')
+        , @('member is found by an old address', 'foreach ($a in $Recipient.EmailAddresses)', 'foreach ($a in @())')
+        , @('exclusion wins', 'if (@($Group.Exclude | Where-Object { $smtp -like $_ }).Count) { continue }', '')
+        , @('several groups without duplicates', 'if ($id -and -not $seen[$id])', 'if ($id)')
+        , @('only mailboxes receive contacts', ' -in ''UserMailbox'', ''SharedMailbox''', ' -ne ''''')
+        , @('many former recipients: blocked', 'elseif ($gone.Count -gt $limit)', 'elseif ($false)')
+        , @('no recipients left: blocked', 'if ($gone.Count -and -not $Current.Count)', 'if ($false)')
+        , @('saved configuration reads back the same', '[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent("$Value")', '"$Value".Replace("''", "''''")')
+        , @('invalid configuration is not saved', '$null = Read-GalConfig $new', '')
+        , @('damaged list of mailboxes stops', 'if ($h -isnot [Collections.IDictionary]) { throw', 'if ($false) { throw')
+        , @('folder change moves the contacts', 'if (-not $moved)', 'if ($true)')
+        , @('folder change with empty source deletes nothing', 'if (-not $o.Source.Count) { $o.ProfileConfig', 'if ($false) { $o.ProfileConfig')
         , @('photo removed in the GAL disappears', 'if ($has -and -not $new)', 'if ($false)')
         , @('photo unchanged is not uploaded again', 'if ($new -and $has -ne $new)', 'if ($new)')
         , @('unreadable photo is kept', 'if ($Photos -and $Photos.ContainsKey($id))', 'if ($Photos)')
@@ -74,13 +88,16 @@ function Get-Error([scriptblock]$B) { try { $null = & $B; '' } catch { $_.Except
 # ---------------------------------------------------------------- configuration
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "galsync-$([guid]::NewGuid()).psd1"
 $head = "TenantId='t'; ClientId='c'; CertificateThumbprint='x'; Organization='o'"
-function Test-Config([string]$Prof, [string]$More = '') { [IO.File]::WriteAllText($tmp, "@{ $head; $More Profiles=@(@{ $Prof }) }"); Read-GalConfig $tmp }
-$ok = "Name='A'; Source=@{GAL=`$true}; TargetMailboxes='m@x'; TargetFolder=@{Below='Contacts';Path='X\Y'}"
+function Test-Config([string]$Prof, [string]$More = '', [string]$Group = "Name='G'; All=`$true") { [IO.File]::WriteAllText($tmp, "@{ $head; Groups=@(@{ $Group }); $More Profiles=@(@{ $Prof }) }"); Read-GalConfig $tmp }
+$ok = "Name='A'; Recipients='G'; Contacts='G'; TargetFolder=@{Below='Contacts';Path='X\Y'}"
 try {
     $c = Test-Config $ok
     Check 'valid configuration with defaults' ($c.SafetyMinRatio -eq 0.9 -and $c.Profiles[0].Fields.Count -eq 15 -and ($c.Profiles[0].TargetFolder.Path -join '|') -eq 'X|Y')
     Check 'unknown setting' ((Get-Error { Test-Config "$ok; Foto=1" }) -match "unknown setting 'Foto'")
-    Check 'two sources' ((Get-Error { Test-Config $ok.Replace('GAL=$true', "GAL=`$true;Filter='x'") }) -match 'exactly one')
+    Check 'unknown group' ((Get-Error { Test-Config $ok.Replace("Contacts='G'", "Contacts='X'") }) -match "group 'X' does not exist")
+    Check 'group without members' ((Get-Error { Test-Config $ok '' "Name='G'" }) -match 'set All, Members')
+    Check 'empty rule value stops' ((Get-Error { Test-Config $ok '' "Name='G'; Rules=@(@{Company=''})" }) -match "'Company' is missing")
+    Check 'unknown rule field' ((Get-Error { Test-Config $ok '' "Name='G'; Rules=@(@{Firma='x'})" }) -match "unknown setting 'Firma'")
     Check 'unknown field' ((Get-Error { Test-Config "$ok; Fields='displayName','fax'" }) -match "unknown field 'fax'")
     Check 'separate folder needs a path' ((Get-Error { Test-Config $ok.Replace("Below='Contacts';Path='X\Y'", "Below='Mailbox'") }) -match 'Path is required')
     Check 'built-in Contacts folder needs no path' ((Test-Config $ok.Replace("Path='X\Y'", "Path=''")).Profiles[0].TargetFolder.Path.Count -eq 0)
@@ -93,24 +110,63 @@ Check 'example configuration is valid' ($e.Profiles[0].Name -eq 'Company')
 
 # ---------------------------------------------------------------- source
 $all = @('displayName', 'mail', 'mobilePhone', 'businessPhone', 'city')
-$prof = @{ Name = 'Firma'; Types = @('UserMailbox', 'MailContact'); Exclude = @('svc-*'); Fields = $all; Source = @{ GAL = $true }; TargetFolder = @{ Below = 'Contacts'; Path = @('Firma') } }
+$prof = @{ Name = 'Firma'; Types = @('UserMailbox', 'MailContact'); Recipients = @('Alle'); Contacts = @('Alle'); Fields = $all; TargetFolder = @{ Below = 'Contacts'; Path = @('Firma') } }
 function New-Recipient($Id, $Smtp, $Type = 'UserMailbox', $Hidden = $false) { [pscustomobject]@{ AddressListMembership = [Collections.ArrayList]@($(if ($Type -eq 'MailContact') { '\All Contacts' } else { '\All Users' }), '\All Recipients(VLV)'); ExternalDirectoryObjectId = $Id; PrimarySmtpAddress = $Smtp; RecipientTypeDetails = $Type; HiddenFromAddressListsEnabled = $Hidden } }
 $recipients = @((New-Recipient 'u1' 'a@x'), (New-Recipient 'u2' 'h@x' 'UserMailbox' $true), (New-Recipient 'u3' 'svc-1@x'), (New-Recipient 'u4' 'r@x' 'RoomMailbox'), (New-Recipient 'c1' 'k@y' 'MailContact'), (New-Recipient 'u9' 'n@x'))
-function Get-Recipient { [CmdletBinding()] param($ResultSize, $Filter, $RecipientPreviewFilter, $RecipientTypeDetails) $script:recipients }
+function New-Group([hashtable]$More) { $g = @{ Name = 'Alle'; All = $false; Members = @(); MembersOf = @(); AddressLists = @(); Rules = @(); Exclude = @() }; foreach ($k in $More.Keys) { $g[$k] = $More[$k] }; $g }
+function Ids($Recipients) { (@($Recipients | ForEach-Object { $_.ExternalDirectoryObjectId }) | Sort-Object) -join ',' }
 $gu = @{}; foreach ($i in 'u1', 'u2', 'u3', 'u4') { $gu[$i] = [pscustomobject]@{ id = $i; displayName = "Name $i "; mail = "$i@X.de"; mobilePhone = '1'; businessPhones = @('2'); city = 'Aachen' } }
 $gc = @{ c1 = [pscustomobject]@{ id = 'c1'; displayName = 'Kontakt'; mail = 'k@y'; phones = @([pscustomobject]@{ type = 'mobile'; number = '7' }, [pscustomobject]@{ type = 'business'; number = '8' }); addresses = @([pscustomobject]@{ city = 'Bonn' }) } }
-$s = Get-GalSource $prof $gu $gc
+$s = Get-GalSource $prof @(Select-GalGroup (New-Group @{ All = $true; Exclude = @('svc-*') }) $recipients) $gu $gc
 Check 'hidden recipient' (-not $s.Records.ContainsKey('u2') -and $s.Records.ContainsKey('u1'))
 Check 'type and exclusion' (-not $s.Records.ContainsKey('u3') -and -not $s.Records.ContainsKey('u4') -and $s.Records.Count -eq 2)
 Check 'mail contact: phones and address' ($s.Records.c1.mobilePhone -eq '7' -and $s.Records.c1.businessPhone -eq '8' -and $s.Records.c1.city -eq 'Bonn')
 Check 'values are trimmed, mail in lower case' ($s.Records.u1.displayName -eq 'Name u1' -and $s.Records.u1.mail -ceq 'u1@x.de')
 Check 'recipient unknown to Graph is kept aside' (($s.KeepIds -join ',') -eq 'u9')
 
-$prof.Source = @{ AddressList = 'All Contacts' }; $s = Get-GalSource $prof $gu $gc
-Check 'address list: only members' (($s.Records.Keys -join ',') -eq 'c1')
-$prof.Source = @{ AddressList = 'Gibt es nicht' }
-Check 'address list: unknown name stops' ((Get-Error { Get-GalSource $prof $gu $gc }) -match 'not found or empty')
-$prof.Source = @{ GAL = $true }
+
+# ---------------------------------------------------------------- groups
+function New-Person($Id, $Company, $Department, $Type = 'UserMailbox') { $r = New-Recipient $Id "$Id@x" $Type; $r | Add-Member Company $Company; $r | Add-Member Department $Department; $r | Add-Member EmailAddresses @("SMTP:$Id@x", "smtp:alt-$Id@x"); $r }
+$people = @((New-Person p1 'Contoso' 'IT'), (New-Person p2 'Contoso' 'Sales'), (New-Person p3 'TailspinToys' 'Sales'), (New-Person p4 '' ''), (New-Person p5 'Contoso [EU]' 'IT' 'MailContact'), (New-Person p6 'ContosoX' 'IT' 'SharedMailbox'))
+Check 'rule: exact value' ((Ids (Select-GalGroup (New-Group @{ Rules = @(@{ Company = 'Contoso' }) }) $people)) -eq 'p1,p2')
+Check 'rule: all conditions must match' ((Ids (Select-GalGroup (New-Group @{ Rules = @(@{ Company = 'Contoso'; Department = 'Sales' }) }) $people)) -eq 'p2')
+Check 'rule: several rules add up' ((Ids (Select-GalGroup (New-Group @{ Rules = @(@{ Company = 'TailspinToys' }, @{ Department = 'IT' }) }) $people)) -eq 'p1,p3,p5,p6')
+Check 'rule: wildcard' ((Ids (Select-GalGroup (New-Group @{ Rules = @(@{ Company = 'contoso*' }) }) $people)) -eq 'p1,p2,p5,p6')
+Check 'rule: brackets are taken literally' ((Ids (Select-GalGroup (New-Group @{ Rules = @(@{ Company = 'Contoso [EU]' }) }) $people)) -eq 'p5')
+Check 'fixed members and rule together' ((Ids (Select-GalGroup (New-Group @{ Members = @('p4@x'); Rules = @(@{ Company = 'TailspinToys' }) }) $people)) -eq 'p3,p4')
+Check 'member is found by an old address' ((Ids (Select-GalGroup (New-Group @{ Members = @('alt-p4@x') }) $people)) -eq 'p4')
+Check 'members of a mail group' ((Ids (Select-GalGroup (New-Group @{ MembersOf = @('dl@x') }) $people @{ 'dl@x' = @('p3', 'fremd') })) -eq 'p3')
+Check 'exclusion wins' ((Ids (Select-GalGroup (New-Group @{ All = $true; Members = @('p1@x'); Exclude = @('p1@*') }) $people)) -eq 'p2,p3,p4,p5,p6')
+Check 'address list: only members' ((Ids (Select-GalGroup (New-Group @{ AddressLists = @('All Contacts') }) $people)) -eq 'p5')
+Check 'address list: unknown name stops' ((Get-Error { Select-GalGroup (New-Group @{ AddressLists = @('Gibt es nicht') }) $people }) -match 'not found or empty')
+$two = @((New-Group @{ Name = 'A'; Rules = @(@{ Company = 'Contoso' }) }), (New-Group @{ Name = 'B'; Rules = @(@{ Department = 'Sales' }) }))
+Check 'several groups without duplicates' ((Ids (Get-GalProfileRecipients @('A', 'B') $two $people)) -eq 'p1,p2,p3')
+Check 'only mailboxes receive contacts' ((Ids (Select-GalMailboxes $people)) -eq 'p1,p2,p3,p4,p6')
+
+$known = @{}; foreach ($i in 1..20) { $known["m$i"] = @{} }; $still = @($known.Keys | Where-Object { $_ -notin 'm1', 'm2' })
+$f = Get-GalFormerTargets $known $still
+Check 'former recipient is found' (($f.Ids | Sort-Object) -join ',' -eq 'm1,m2' -and -not $f.Blocked)
+Check 'many former recipients: blocked' ((Get-GalFormerTargets $known @('m1')).Blocked -and -not (Get-GalFormerTargets $known @('m1') -AllowMassDelete).Blocked)
+Check 'no recipients left: blocked' ((Get-GalFormerTargets @{ m1 = @{} } @()).Blocked)
+
+# The drive is not reliable with several runspaces starting at once.
+Check 'certificate is not read through the Cert: drive' (-not [regex]::Matches([IO.File]::ReadAllText($Functions), 'Cert:\\').Count)
+
+# ---------------------------------------------------------------- configuration written by the user interface
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "galsync-$([guid]::NewGuid()).psd1"
+try {
+    $odd = "O'Brien ‘x’ `$(1) ä"
+    $w = [ordered]@{ TenantId = 't'; ClientId = 'c'; CertificateThumbprint = 'x'; Organization = 'o'; SafetyMinRatio = 0.85
+        Groups = @([ordered]@{ Name = $odd; Rules = @([ordered]@{ Company = $odd; City = 'Köln' }, [ordered]@{ Title = 'x' }) }, [ordered]@{ Name = 'B'; All = $true })
+        Profiles = @([ordered]@{ Name = 'P'; Recipients = @($odd); Contacts = @('B', $odd); TargetFolder = [ordered]@{ Below = 'Contacts'; Path = 'Firmenkontakte' }; Photos = $true }) }
+    $r = $null; try { Save-GalConfig $tmp $w; $r = Read-GalConfig $tmp } catch { }
+    Check 'saved configuration reads back the same' ($r -and $r.Groups[0].Name -ceq $odd -and $r.Groups[0].Rules.Count -eq 2 -and $r.Groups[0].Rules[0].Company -ceq $odd -and $r.Profiles[0].Contacts.Count -eq 2 -and $r.Profiles[0].Photos -and $r.SafetyMinRatio -eq 0.85)
+    $before = Get-Content $tmp -Raw -ErrorAction SilentlyContinue; $w.Profiles[0].Contacts = @('fehlt')
+    Check 'invalid configuration is not saved' ((Get-Error { Save-GalConfig $tmp $w }) -match 'does not exist' -and (Get-Content $tmp -Raw) -ceq $before)
+    [IO.File]::WriteAllText($tmp, '{ kaputt'); Check 'damaged list of mailboxes stops' ((Get-Error { Read-GalState $tmp }) -match 'damaged')
+    Save-GalState $tmp @{ P = @{ m1 = @{ Address = 'a@x'; Folder = 'Contacts|X' } } }
+    Check 'list of mailboxes reads back the same' ((Read-GalState $tmp).P.m1.Folder -eq 'Contacts|X')
+} finally { Remove-Item $tmp, "$tmp.bak" -ErrorAction SilentlyContinue }
 
 # ---------------------------------------------------------------- in-memory mailbox
 $realGraph = ${function:Invoke-GalGraph}
@@ -215,6 +271,18 @@ $prof.DeleteMissing = $false; $r = Sync @{} @{ Remove = $true }
 Check 'remove profile ignores DeleteMissing off' ($contacts.Count -eq 0)
 $prof.Remove('DeleteMissing')
 
+# ---------------------------------------------------------------- changed target folder
+$prof.Remove('DeleteMissing'); New-Store; $null = Sync $small
+$opt = @{ ProfileConfig = $prof.Clone(); Source = $small }; $opt.ProfileConfig.TargetFolder = @{ Below = 'Contacts'; Path = @('Firmenkontakte') }
+$r = Sync-GalTarget 'a@x' 'Contacts|Firma' ($opt + @{ Preview = $true })
+Check 'folder change: preview writes nothing' ($r.Created -eq 3 -and $r.Deleted -eq 3 -and ($folders.Values.name -contains 'Firma') -and $contacts.Count -eq 3)
+$e0 = $opt.Clone(); $e0.Source = @{}; $r = Sync-GalTarget 'a@x' 'Contacts|Firma' $e0
+Check 'folder change with empty source deletes nothing' ($contacts.Count -eq 3 -and $r.Status -eq 'BLOCKED')
+$r = Sync-GalTarget 'a@x' 'Contacts|Firma' $opt
+Check 'folder change moves the contacts' ($r.Status -eq 'OK' -and $contacts.Count -eq 3 -and ($folders.Values.name -contains 'Firmenkontakte') -and ($folders.Values.name -notcontains 'Firma'))
+$script:writes.Clear(); $r = Sync-GalTarget 'a@x' 'Contacts|Firmenkontakte' $opt
+Check 'same folder: nothing to do' ($writes.Count -eq 0 -and $r.Unchanged -eq 3)
+
 # ---------------------------------------------------------------- photos
 $prof.Remove('DeleteMissing'); New-Store
 $ph = @{}; foreach ($k in $small.Keys) { $ph[$k] = [pscustomobject]@{ Hash = "H$k"; Bytes = [byte[]](1, 2) } }; $ph.s3 = [pscustomobject]@{ Hash = ''; Bytes = $null }
@@ -267,9 +335,6 @@ $err = Request GET @(403)
 Check 'missing permission is reported at once' ($err -match 'Graph 403 E: M' -and $calls -eq 1)
 
 Check 'nothing goes to Deleted Items' (-not $script:softDeletes)
-function Get-FakeToken($Roles) { 'x.' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ roles = $Roles } | ConvertTo-Json))).TrimEnd('=').Replace('+', '-').Replace('/', '_') + '.y' }
-Check 'tenant-wide write permission stops' ((Get-Error { Assert-GalPermission (Get-FakeToken @('User.Read.All', 'Contacts.ReadWrite')) }) -match 'ALL mailboxes')
-Check 'normal permissions are accepted' (-not (Get-Error { Assert-GalPermission (Get-FakeToken @('User.Read.All', 'OrgContact.Read.All')) }))
 function Invoke-GalGraph { param($Method, $Path, [switch]$Binary) if ($Path -like '*/ok/*') { return , [byte[]](1, 2, 3) }; $e = [InvalidOperationException]::new('x'); $e.Data['Status'] = $(if ($Path -like '*/none/*') { 404 } else { 403 }); throw $e }
 $h = Get-GalPhotos 'ok', 'none', 'denied'
 Check 'photo error is not taken for no photo' ($h.ok.Bytes.Count -eq 3 -and $h.none.Hash -eq '' -and -not $h.ContainsKey('denied'))

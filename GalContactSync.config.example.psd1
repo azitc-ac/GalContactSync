@@ -4,14 +4,20 @@
     CertificateThumbprint = '0000000000000000000000000000000000000000'
     Organization          = 'contoso.onmicrosoft.com'
 
+    # A group can be used on both sides: its people receive contacts, or they are the contacts.
+    Groups = @(
+        @{ Name = 'Everybody'; All = $true; Exclude = @('svc-*@contoso.com') }
+        @{ Name = 'Contoso'; Rules = @(@{ Company = 'Contoso' }) }
+        @{ Name = 'Tailspin sales'; Rules = @(@{ Company = 'Tailspin*'; Department = 'Sales' }) }     # both must match
+        @{ Name = 'Management'; Members = @('anna@contoso.com', 'bert@contoso.com'); MembersOf = @('board@contoso.com') }
+    )
+
     Profiles = @(
         @{
             Name         = 'Company'
-            Source       = @{ AddressList = 'All Employees' }        # or @{ GAL = $true } or @{ Filter = "Department -eq 'IT'" }
+            Recipients   = @('Contoso', 'Management')                # who gets the contacts
+            Contacts     = @('Everybody')                            # which contacts
             Types        = 'UserMailbox', 'MailUser', 'MailContact'
-            Exclude      = @('svc-*@contoso.com')
-            TargetGroup  = 'galsync-targets@contoso.com'             # direct members
-            # TargetMailboxes = @('anna@contoso.com')                # in addition, or instead of the group
 
             # Below = 'Contacts', Path = ''          -> the built-in Contacts folder itself
             # Below = 'Contacts', Path = 'Company'   -> subfolder of Contacts
@@ -19,7 +25,7 @@
             # Path may have several levels: 'Company\Germany'
             TargetFolder = @{ Below = 'Contacts'; Path = 'Company' }
 
-            DeleteMissing = $true                                    # $false: contacts that left the source stay in the mailbox
+            DeleteMissing = $true                                    # $false: contacts stay although they left the group
             Fields       = 'Standard'                                # or a list: 'displayName', 'mail', 'mobilePhone'
             Photos       = $false                                    # $true: also copy the profile photos of users
             Category     = 'GAL'                                     # optional, visible in Outlook
