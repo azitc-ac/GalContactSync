@@ -1,0 +1,6 @@
+.vorab_ok
+GalContactSync.config.psd1
+*.pfx
+*.pem
+*.key
+logs/

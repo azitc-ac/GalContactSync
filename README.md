@@ -1,0 +1,88 @@
+# GalContactSync
+
+Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Online-Postfächer und hält sie aktuell. So stehen die Kolleginnen und Kollegen auch im Handy.
+
+**Stand:** in Entwicklung, bisher nur gegen Attrappen getestet, noch nicht gegen einen Tenant.
+
+## So arbeitet es
+
+- Exchange Online bestimmt, **wer** übernommen wird: ganze GAL, eine Adressliste oder ein Filter. Ausgeblendete Empfänger fehlen.
+- Microsoft Graph liefert die Felder und schreibt die Kontakte.
+- Eigene Kontakte erkennt das Skript an versteckten Kennzeichen im Kontakt. Alles andere im Ordner fasst es nie an.
+- Die GAL gewinnt: Ändert oder löscht jemand einen übernommenen Kontakt, stellt der nächste Lauf ihn wieder her.
+- Sicherheitsbremse: Schrumpft die Quelle auffällig, wird nichts gelöscht.
+
+## Voraussetzungen
+
+- PowerShell 7.4 oder neuer und das Modul `ExchangeOnlineManagement` ab 3.6.0
+- App-Registrierung mit Zertifikat (kein Kennwort). In Entra zugestimmt: `User.Read.All`, `OrgContact.Read.All`, `GroupMember.Read.All`, `Exchange.ManageAsApp`, dazu eine Rolle mit Leserecht auf Empfänger
+- `Contacts.ReadWrite` **nicht** in Entra erteilen, sonst gilt es für alle Postfächer. Stattdessen in Exchange Online auf die Zielgruppe begrenzen:
+
+```powershell
+New-ServicePrincipal -AppId <ClientId> -ObjectId <Objekt-ID der Unternehmensanwendung> -DisplayName GalContactSync
+$dn = (Get-Group galsync-targets@contoso.com).DistinguishedName
+New-ManagementScope -Name GalSync-Targets -RecipientRestrictionFilter "MemberOfGroup -eq '$dn'"
+New-ManagementRoleAssignment -App <ClientId> -Role 'Application Contacts.ReadWrite' -CustomResourceScope GalSync-Targets
+```
+
+Es zählen nur direkte Mitglieder der Gruppe. Änderungen wirken nach 30 Minuten bis 2 Stunden.
+
+## Aufruf
+
+```powershell
+Copy-Item GalContactSync.config.example.psd1 GalContactSync.config.psd1   # dann anpassen
+.\Sync-GalContacts.ps1 -WhatIf      # Vorschau, schreibt nichts
+.\Sync-GalContacts.ps1
+```
+
+| Parameter | Wirkung |
+|---|---|
+| `-ConfigPath` | andere Konfigurationsdatei |
+| `-ProfileName` | nur diese Profile |
+| `-Mailbox` | nur diese Zielpostfächer |
+| `-RemoveProfile` | Kontakte des Profils aus den Zielpostfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist |
+| `-AllowMassDelete` | Sicherheitsbremse für diesen Lauf aufheben |
+| `-WhatIf` | Vorschau je Postfach |
+
+Rückgabewert: 0 = alles in Ordnung, 1 = Fehler, 2 = Sicherheitsbremse hat Löschungen verhindert.
+
+## Konfiguration
+
+Unbekannte Einstellungen brechen den Lauf ab.
+
+| Einstellung | Bedeutung |
+|---|---|
+| `TenantId`, `ClientId`, `CertificateThumbprint`, `Organization` | Anmeldung der App. Das Zertifikat liegt im Speicher des Computers oder des Benutzers |
+| `Profiles` | Liste der Profile, je eine Quelle und ein Zielordner |
+| `SafetyMinRatio` | Standard 0.9: Fielen mehr als 10 % der Kontakte weg, wird nichts gelöscht |
+| `SafetyFreeDeletes` | Standard 5: So viele Löschungen sind immer erlaubt, außer die Quelle ist leer |
+| `MaxParallelMailboxes` | Standard 8, höchstens 32 |
+| `LogPath` | Ordner für die Protokolle (CSV, eine Zeile je Postfach) |
+
+Je Profil:
+
+| Einstellung | Bedeutung |
+|---|---|
+| `Name` | eindeutiger Name. Nach dem ersten Lauf nicht mehr ändern, er kennzeichnet die Kontakte |
+| `Source` | genau eines von `GAL` (`$true`), `AddressList` (Name) oder `Filter` (OPATH) |
+| `Types` | Empfängertypen, Standard `UserMailbox`, `MailUser`, `MailContact` |
+| `Exclude` | Adressmuster, die fehlen sollen, z. B. `svc-*@contoso.com` |
+| `TargetGroup` | Zielpostfächer = direkte Mitglieder dieser Gruppe |
+| `TargetMailboxes` | Zielpostfächer einzeln |
+| `TargetFolder` | Zielordner aus `Below` und `Path`, siehe unten |
+| `Fields` | `Standard` oder eine Liste: givenName, surname, displayName, mail, companyName, department, jobTitle, officeLocation, businessPhone, mobilePhone, street, postalCode, city, state, country |
+| `Category` | sichtbare Kategorie in Outlook, optional |
+
+Zielordner:
+
+| `Below` | `Path` | Ergebnis |
+|---|---|---|
+| `Contacts` | leer | direkt im eingebauten Ordner Kontakte |
+| `Contacts` | `Firma` | Unterordner von Kontakte |
+| `Mailbox` | `Firma` | eigener Kontaktordner neben Kontakte |
+
+`Path` darf mehrere Ebenen haben, z. B. `Firma\Deutschland`.
+
+## Prüfen
+
+`tools\vorab_pruefen.ps1` prüft den Commit. `tools\einrichten.ps1` richtet einmal je Klon die Push-Sperre ein, dann lässt `git push` nur geprüfte Commits durch.

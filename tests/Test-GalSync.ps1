@@ -1,0 +1,214 @@
+﻿#Requires -Version 7.4
+<#
+.SYNOPSIS
+    Tests GalContactSync without a tenant: configuration, source selection, comparison and the complete run
+    against an in-memory mailbox that answers like Microsoft Graph.
+.PARAMETER Functions
+    Other functions file, for the rollback tests with a guard removed (-Mutate).
+.PARAMETER Mutate
+    Removes each guard from a copy of the functions; the tests must then fail at the named place.
+#>
+param([string]$Functions = (Join-Path (Split-Path $PSScriptRoot) 'GalSync-Functions.ps1'), [switch]$Mutate)
+$ErrorActionPreference = 'Stop'
+
+if ($Mutate) {
+    # Name of the check that must fail, text to replace, replacement
+    $cases = @(
+        , @('hidden recipient', 'if ($r.HiddenFromAddressListsEnabled) { continue }', '')
+        , @('own contact without marker stays', '{ $plan.Foreign++; continue }', '{ $plan.Foreign++; if (-not $id) { $plan.Delete.Add($c) }; continue }')
+        , @('other profile stays', ' -or (Get-GalMarker $c ''Profile'') -cne $ProfileName) {', ') {')
+        , @('change by the user is overwritten', ' -or (Get-GalHash (ConvertFrom-GalContact $c $Fields)) -ne $want) {', ') {')
+        , @('empty source deletes nothing', 'if (-not $Source.Count) { $plan.BlockReason = ''the source is empty'' }', 'if ($false) { }')
+        , @('shrunken source deletes nothing', 'elseif ($plan.Delete.Count -gt $limit)', 'elseif ($false)')
+        , @('unreadable recipient keeps its contact', 'elseif ($id -in $KeepIds) { $plan.Unchanged++ }', '')
+        , @('duplicate is removed', 'if ($seen[$id]) { $plan.Duplicate.Add($c); continue }', '')
+        , @('renamed folder is found again', 'if ($last) { $hit = $children |', 'if ($false) { $hit = $children |')
+        , @('preview writes nothing', 'if ($Preview) { return [pscustomobject]@{ Id = $null', 'if ($false) { return [pscustomobject]@{ Id = $null')
+        , @('removed value is cleared', '$v = if ($Record[$f]) { $Record[$f] } else { $null }', '$v = $Record[$f]; if (-not $v) { continue }')
+        , @('foreign folder is not deleted', 'if ($Remove -and $folder.Owned -and', 'if ($Remove -and')
+        , @('one failing contact does not stop the others', 'catch { $res.Failed++; $errors.Add($_.Exception.Message) }
+            }
+            foreach ($c in $plan.Update)', 'catch { throw }
+            }
+            foreach ($c in $plan.Update)')
+        , @('unknown setting', 'if ($k -notin $Allowed) { throw', 'if ($false) { throw')
+        , @('throttling: request is repeated', '$again = $status -eq 429 -or', '$again = $false -or')
+        , @('POST is not repeated after 503', ' -and $Method -ne ''POST'')', ')')
+    )
+    $text = [IO.File]::ReadAllText($Functions).Replace("`r`n", "`n"); $bad = 0
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "galsync-$([guid]::NewGuid())"; $null = New-Item -ItemType Directory $dir
+    try {
+        $out = $cases | ForEach-Object -ThrottleLimit 6 -Parallel {
+            $name = $_[0]; $old = $_[1]; $new = $_[2]; $text = $using:text; $old = $old.Replace("`r`n", "`n")
+            $n = [regex]::Matches($text, [regex]::Escape($old)).Count
+            if ($n -ne 1) { return "FAIL  $name`: guard found $n times" }
+            $f = Join-Path $using:dir "$([guid]::NewGuid()).ps1"; [IO.File]::WriteAllText($f, $text.Replace($old, $new))
+            $o = & (Get-Process -Id $PID).Path -NoProfile -File $using:PSCommandPath -Functions $f 2>&1
+            if ($LASTEXITCODE -and ($o -match ('^\s*FAIL\s+' + [regex]::Escape($name)))) { "OK    $name" } else { "FAIL  $name`: test did not notice (exit $LASTEXITCODE) $(($o | Select-Object -Last 2) -join ' ')" }
+        }
+        $out; $bad = @($out -match '^FAIL').Count
+    } finally { Remove-Item $dir -Recurse -Force }
+    "Rollback tests: $($cases.Count - $bad) of $($cases.Count) noticed"
+    exit [int][bool]$bad
+}
+
+. $Functions
+$script:pass = 0; $script:fail = 0
+function Check([string]$Name, $Ok) { if ($Ok) { $script:pass++; "  OK    $Name" } else { $script:fail++; "  FAIL  $Name" } }
+function Get-Error([scriptblock]$B) { try { $null = & $B; '' } catch { $_.Exception.Message } }
+
+# ---------------------------------------------------------------- configuration
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "galsync-$([guid]::NewGuid()).psd1"
+$head = "TenantId='t'; ClientId='c'; CertificateThumbprint='x'; Organization='o'"
+function Test-Config([string]$Prof, [string]$More = '') { [IO.File]::WriteAllText($tmp, "@{ $head; $More Profiles=@(@{ $Prof }) }"); Read-GalConfig $tmp }
+$ok = "Name='A'; Source=@{GAL=`$true}; TargetMailboxes='m@x'; TargetFolder=@{Below='Contacts';Path='X\Y'}"
+try {
+    $c = Test-Config $ok
+    Check 'valid configuration with defaults' ($c.SafetyMinRatio -eq 0.9 -and $c.Profiles[0].Fields.Count -eq 15 -and ($c.Profiles[0].TargetFolder.Path -join '|') -eq 'X|Y')
+    Check 'unknown setting' ((Get-Error { Test-Config "$ok; Foto=1" }) -match "unknown setting 'Foto'")
+    Check 'two sources' ((Get-Error { Test-Config $ok.Replace('GAL=$true', "GAL=`$true;Filter='x'") }) -match 'exactly one')
+    Check 'unknown field' ((Get-Error { Test-Config "$ok; Fields='displayName','fax'" }) -match "unknown field 'fax'")
+    Check 'separate folder needs a path' ((Get-Error { Test-Config $ok.Replace("Below='Contacts';Path='X\Y'", "Below='Mailbox'") }) -match 'Path is required')
+    Check 'built-in Contacts folder needs no path' ((Test-Config $ok.Replace("Path='X\Y'", "Path=''")).Profiles[0].TargetFolder.Path.Count -eq 0)
+    Check 'ratio out of range' ((Get-Error { Test-Config $ok 'SafetyMinRatio=1.5;' }) -match 'SafetyMinRatio')
+} finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
+$e = Read-GalConfig (Join-Path (Split-Path $PSScriptRoot) 'GalContactSync.config.example.psd1')
+Check 'example configuration is valid' ($e.Profiles[0].Name -eq 'Company')
+
+# ---------------------------------------------------------------- source
+$all = @('displayName', 'mail', 'mobilePhone', 'businessPhone', 'city')
+$prof = @{ Name = 'Firma'; Types = @('UserMailbox', 'MailContact'); Exclude = @('svc-*'); Fields = $all; Source = @{ GAL = $true }; TargetFolder = @{ Below = 'Contacts'; Path = @('Firma') } }
+function New-Recipient($Id, $Smtp, $Type = 'UserMailbox', $Hidden = $false) { [pscustomobject]@{ ExternalDirectoryObjectId = $Id; PrimarySmtpAddress = $Smtp; RecipientTypeDetails = $Type; HiddenFromAddressListsEnabled = $Hidden } }
+$recipients = @((New-Recipient 'u1' 'a@x'), (New-Recipient 'u2' 'h@x' 'UserMailbox' $true), (New-Recipient 'u3' 'svc-1@x'), (New-Recipient 'u4' 'r@x' 'RoomMailbox'), (New-Recipient 'c1' 'k@y' 'MailContact'), (New-Recipient 'u9' 'n@x'))
+function Get-Recipient { [CmdletBinding()] param($ResultSize, $Filter, $RecipientPreviewFilter, $RecipientTypeDetails) $script:recipients }
+$gu = @{}; foreach ($i in 'u1', 'u2', 'u3', 'u4') { $gu[$i] = [pscustomobject]@{ id = $i; displayName = "Name $i "; mail = "$i@X.de"; mobilePhone = '1'; businessPhones = @('2'); city = 'Aachen' } }
+$gc = @{ c1 = [pscustomobject]@{ id = 'c1'; displayName = 'Kontakt'; mail = 'k@y'; phones = @([pscustomobject]@{ type = 'mobile'; number = '7' }, [pscustomobject]@{ type = 'business'; number = '8' }); addresses = @([pscustomobject]@{ city = 'Bonn' }) } }
+$s = Get-GalSource $prof $gu $gc
+Check 'hidden recipient' (-not $s.Records.ContainsKey('u2') -and $s.Records.ContainsKey('u1'))
+Check 'type and exclusion' (-not $s.Records.ContainsKey('u3') -and -not $s.Records.ContainsKey('u4') -and $s.Records.Count -eq 2)
+Check 'mail contact: phones and address' ($s.Records.c1.mobilePhone -eq '7' -and $s.Records.c1.businessPhone -eq '8' -and $s.Records.c1.city -eq 'Bonn')
+Check 'values are trimmed, mail in lower case' ($s.Records.u1.displayName -eq 'Name u1' -and $s.Records.u1.mail -ceq 'u1@x.de')
+Check 'recipient unknown to Graph is kept aside' (($s.KeepIds -join ',') -eq 'u9')
+
+# ---------------------------------------------------------------- in-memory mailbox
+$realGraph = ${function:Invoke-GalGraph}
+$script:next = 0
+function New-Store { $script:folders = [ordered]@{ contacts = @{ id = 'contacts'; name = 'Kontakte'; parent = 'msgfolderroot'; props = @() } }; $script:contacts = [ordered]@{}; $script:writes = [Collections.Generic.List[string]]::new(); $script:failPost = '' }
+function ConvertTo-Answer($o) { $o | ConvertTo-Json -Depth 9 | ConvertFrom-Json }
+function Invoke-GalGraph {
+    param([string]$Method, [string]$Path, $Body, [int]$MaxTries)
+    if ($Method -ne 'GET') { $script:writes.Add("$Method $Path") }
+    $p = ($Path -split '\?')[0] -replace '^/users/[^/]+/contactFolders/', ''
+    $folder, $kind, $id = $p.Split('/')
+    if ($kind -eq 'childFolders') {
+        if ($Method -eq 'POST') { $n = "f$((++$script:next))"; $script:folders[$n] = @{ id = $n; name = $Body.displayName; parent = $folder; props = @($Body.singleValueExtendedProperties) }; return ConvertTo-Answer @{ id = $n } }
+        return ConvertTo-Answer @{ value = @($script:folders.Values | Where-Object { $_.parent -eq $folder } | ForEach-Object { @{ id = $_.id; displayName = $_.name; singleValueExtendedProperties = $_.props } }) }
+    }
+    if (-not $kind) { if ($Method -eq 'DELETE') { $script:folders.Remove($folder) }; return }
+    if ($Method -eq 'GET') { return ConvertTo-Answer @{ value = @($script:contacts.Values | Where-Object { $_.folder -eq $folder } | ForEach-Object { $_.data }) } }
+    if ($Method -eq 'DELETE') { $script:contacts.Remove($id); return }
+    if ($Method -eq 'POST') {
+        if ($script:failPost -and $Body.displayName -eq $script:failPost) { throw 'Graph 400 test' }
+        $id = "k$((++$script:next))"; $script:contacts[$id] = @{ folder = $folder; data = @{ id = $id } }
+    }
+    foreach ($k in $Body.Keys) { $script:contacts[$id].data[$k] = $Body[$k] }
+    ConvertTo-Answer @{ id = $id }
+}
+function New-Source([int]$Count) { $h = @{}; foreach ($i in 1..$Count) { $h["s$i"] = [ordered]@{ displayName = "Person $i"; mail = "p$i@x.de"; businessPhone = "0$i"; mobilePhone = "1$i"; city = 'Köln' } }; $h }
+function Sync([hashtable]$Source, [hashtable]$More = @{}) { $script:writes.Clear(); Sync-GalMailbox -Mailbox 'a@x' -ProfileConfig $prof -Source $Source @More }
+function Find-Contact([string]$Name) { , @($script:contacts.Values | Where-Object { $_.data.displayName -eq $Name }) }
+
+New-Store; $src = New-Source 20
+$r = Sync $src @{ Preview = $true }
+Check 'preview writes nothing' ($writes.Count -eq 0 -and $r.Created -eq 20)
+$r = Sync $src
+Check 'first run creates all' ($r.Created -eq 20 -and $contacts.Count -eq 20 -and $r.Status -eq 'OK')
+$r = Sync $src
+Check 'second run changes nothing' ($writes.Count -eq 0 -and $r.Unchanged -eq 20)
+
+$src.s3.mobilePhone = '999'; $r = Sync $src
+Check 'changed phone number: exactly one PATCH' ($writes.Count -eq 1 -and $writes[0] -like 'PATCH*' -and (Find-Contact 'Person 3')[0].data.mobilePhone -eq '999')
+$src.s3.mobilePhone = ''; $r = Sync $src
+Check 'removed value is cleared' ($r.Updated -eq 1 -and $null -eq (Find-Contact 'Person 3')[0].data.mobilePhone -and (Sync $src).Unchanged -eq 20)
+(Find-Contact 'Person 4')[0].data.city = $null; (Find-Contact 'Person 4')[0].data.businessAddress = @{ city = 'Falsch' }
+$r = Sync $src
+Check 'change by the user is overwritten' ($r.Updated -eq 1 -and (Find-Contact 'Person 4')[0].data.businessAddress.city -eq 'Köln')
+
+$src.Remove('s5'); $r = Sync $src
+Check 'recipient gone: exactly one DELETE' ($writes.Count -eq 1 -and $writes[0] -like 'DELETE*' -and -not (Find-Contact 'Person 5').Count)
+$contacts.Remove((Find-Contact 'Person 6')[0].data.id); $r = Sync $src
+Check 'contact deleted by the user is created again' ($r.Created -eq 1 -and (Find-Contact 'Person 6').Count -eq 1)
+
+$fid = ($folders.Values | Where-Object { $_.name -eq 'Firma' }).id
+$contacts['own'] = @{ folder = $fid; data = @{ id = 'own'; displayName = 'Eigener Kontakt' } }
+$contacts['other'] = @{ folder = $fid; data = @{ id = 'other'; displayName = 'Anderes Profil'; singleValueExtendedProperties = @(@{ id = $GalProp.SourceId; value = 'z1' }, @{ id = $GalProp.Profile; value = 'Andere' }) } }
+$r = Sync $src
+Check 'own contact without marker stays' ($contacts.Contains('own') -and $r.Foreign -eq 2)
+Check 'other profile stays' ($contacts.Contains('other') -and $writes.Count -eq 0)
+
+$folders[$fid].name = 'Umbenannt'; $r = Sync $src
+Check 'renamed folder is found again' ($folders.Count -eq 2 -and $writes.Count -eq 0)
+
+$r = Sync @{}
+Check 'empty source deletes nothing' ($r.Status -eq 'BLOCKED' -and $r.Deleted -eq 0 -and $contacts.Count -eq 21)
+$small = @{}; foreach ($k in 's1', 's2', 's3') { $small[$k] = $src[$k] }
+$r = Sync $small
+Check 'shrunken source deletes nothing' ($r.Status -eq 'BLOCKED' -and $contacts.Count -eq 21)
+$r = Sync $small @{ KeepIds = @($src.Keys | Where-Object { $_ -notin 's1', 's2', 's3', 's7' }) }
+Check 'unreadable recipient keeps its contact' ($r.Deleted -eq 1 -and $contacts.Count -eq 20)
+$r = Sync $src
+
+$copy = (Find-Contact 'Person 8')[0].data.Clone(); $copy.id = 'dup'; $contacts['dup'] = @{ folder = $fid; data = $copy }
+$r = Sync $src
+Check 'duplicate is removed' ($r.Deleted -eq 1 -and (Find-Contact 'Person 8').Count -eq 1)
+
+$r = Sync $small @{ AllowMassDelete = $true }
+Check 'mass deletion on request' ($r.Status -eq 'OK' -and $r.Deleted -eq 16)
+$r = Sync @{} @{ Remove = $true }
+Check 'remove profile: only own contacts, folder stays while in use' ($contacts.Count -eq 2 -and $folders.Contains($fid))
+$contacts.Clear(); $r = Sync @{} @{ Remove = $true }
+Check 'remove profile: empty own folder is deleted' (-not $folders.Contains($fid) -and $folders.Contains('contacts'))
+$r = Sync @{} @{ Remove = $true }
+Check 'remove profile twice creates nothing' ($writes.Count -eq 0 -and $r.Status -eq 'OK')
+
+New-Store; $folders['x1'] = @{ id = 'x1'; name = 'Firma'; parent = 'contacts'; props = @() }
+$null = Sync $small; $r = Sync @{} @{ Remove = $true }
+Check 'foreign folder is not deleted' ($folders.Contains('x1') -and $contacts.Count -eq 0)
+
+New-Store; $null = Sync $small; $r = Sync @{}
+Check 'empty source deletes nothing, also with few contacts' ($r.Status -eq 'BLOCKED' -and $contacts.Count -eq 3)
+
+New-Store; $script:failPost = 'Person 2'; $r = Sync $src
+Check 'one failing contact does not stop the others' ($r.Status -eq 'ERROR' -and $r.Failed -eq 1 -and $contacts.Count -eq $src.Count - 1)
+$script:failPost = ''; $r = Sync $src
+Check 'next run completes without duplicates' ($r.Created -eq 1 -and $contacts.Count -eq $src.Count)
+
+New-Store; $prof.TargetFolder = @{ Below = 'Contacts'; Path = @() }; $null = Sync $small
+Check 'target: built-in Contacts folder' (@($contacts.Values | Where-Object folder -EQ 'contacts').Count -eq 3 -and $folders.Count -eq 1)
+$r = Sync @{} @{ Remove = $true }
+Check 'built-in Contacts folder is never deleted' ($folders.Contains('contacts') -and $contacts.Count -eq 0)
+New-Store; $prof.TargetFolder = @{ Below = 'Mailbox'; Path = @('GAL', 'Intern') }; $null = Sync $small
+$leaf = $folders.Values | Where-Object { $_.name -eq 'Intern' }
+Check 'target: separate folder with two levels' ($folders[$leaf.parent].name -eq 'GAL' -and $folders[$leaf.parent].parent -eq 'msgfolderroot' -and $contacts.Count -eq 3)
+
+# ---------------------------------------------------------------- requests
+${function:Invoke-GalGraph} = $realGraph
+$script:GalContext = @{ Token = [pscustomobject]@{ Value = 'x'; Expires = (Get-Date).AddHours(1) }; Throttled = 0 }
+function Start-Sleep { param($Seconds) $script:slept += $Seconds }
+function Invoke-RestMethod {
+    param($Method, $Uri, $Headers, [switch]$SkipHttpErrorCheck, $StatusCodeVariable, $ResponseHeadersVariable, $Body, $ContentType)
+    $script:calls++; $st = $script:answers[[Math]::Min($script:calls, $script:answers.Count) - 1]
+    Set-Variable -Scope 1 -Name $StatusCodeVariable -Value $st
+    Set-Variable -Scope 1 -Name $ResponseHeadersVariable -Value $(if ($st -eq 429) { @{ 'Retry-After' = @('7') } } else { @{} })
+    [pscustomobject]@{ status = $st; error = [pscustomobject]@{ code = 'E'; message = 'M' } }
+}
+function Request($Method, $Answers) { $script:calls = 0; $script:slept = 0; $script:answers = $Answers; Get-Error { Invoke-GalGraph $Method '/x' } }
+$err = Request GET @(429, 429, 200)
+Check 'throttling: request is repeated' (-not $err -and $calls -eq 3 -and $slept -eq 14 -and $GalContext.Throttled -eq 2)
+$err = Request POST @(503, 200)
+Check 'POST is not repeated after 503' ($err -match '503' -and $calls -eq 1)
+$err = Request GET @(403)
+Check 'missing permission is reported at once' ($err -match 'Graph 403 E: M' -and $calls -eq 1)
+
+"  $pass passed, $fail failed"
+exit [int][bool]$fail

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Lässt nur Commits durch, die tools/vorab_pruefen.ps1 grün geprüft hat (.vorab_ok enthält den Commit).
+root=$(git rev-parse --show-toplevel)
+ok=$(tr -d '\r\n ' < "$root/.vorab_ok" 2>/dev/null)
+while read -r lref lsha rref rsha; do
+  [ -z "${lsha:-}" ] && continue
+  case "$lsha" in *[!0]*) ;; *) continue ;; esac
+  if [ "$lsha" != "$ok" ]; then
+    echo "pre-push: $lsha ist nicht vorab geprüft. Erst: tools/vorab_pruefen.ps1 (geprüft: ${ok:-nichts})" >&2
+    exit 1
+  fi
+done
+exit 0
