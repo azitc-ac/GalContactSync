@@ -150,3 +150,7 @@ Gemessen mit 5.000 Kontakten in einem Postfach: knapp 10 Minuten beim ersten Mal
 ## Prüfen
 
 `tools\vorab_pruefen.ps1` prüft den Commit. `tools\einrichten.ps1` richtet einmal je Klon die Push-Sperre ein, dann lässt `git push` nur geprüfte Commits durch.
+
+## Lizenz
+
+[MIT](LICENSE)
