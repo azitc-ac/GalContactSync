@@ -1,0 +1,73 @@
+# Betrieb und Fehlersuche
+
+## Protokoll
+
+Jeder Lauf schreibt eine CSV-Datei `GalContactSync_<Datum>_<Uhrzeit>.csv` in den `LogPath`, eine Zeile je Postfach und Profil:
+
+| Spalte | Bedeutung |
+|---|---|
+| `Mailbox`, `Profile` | Postfach und Profil |
+| `Created`, `Updated`, `Deleted` | angelegte, geänderte und gelöschte Kontakte |
+| `Unchanged` | stimmten schon |
+| `Photos` | geänderte Fotos |
+| `Obsolete` | nicht mehr in den Gruppen, aber nicht gelöscht (`DeleteMissing` aus oder Sicherheitsbremse) |
+| `Foreign` | Kontakte im Ordner, die nicht zu diesem Profil gehören, z. B. selbst angelegte. Sie werden nie angefasst |
+| `Failed` | einzelne Kontakte mit Fehler |
+| `Status` | `OK`, `BLOCKED` (Sicherheitsbremse) oder `ERROR` |
+| `Message` | Grund bei `BLOCKED` und `ERROR` |
+| `Former` | Postfach ist nicht mehr Empfänger, die Kontakte werden entfernt |
+| `Throttled` | wie oft Microsoft gebremst hat |
+
+Die Protokolle werden nicht automatisch gelöscht. `served-mailboxes.json` im selben Ordner **nicht löschen**: Ohne diese Datei weiß das Skript nicht mehr, wo es früher Kontakte angelegt hat, und kann dort nicht aufräumen.
+
+## Überwachen
+
+Die geplante Aufgabe zeigt den Rückgabewert als letztes Ergebnis:
+
+| Wert | Bedeutung | Was tun |
+|---|---|---|
+| 0 | alles in Ordnung | nichts |
+| 1 | mindestens ein Postfach mit Fehler, oder Abbruch | Protokoll ansehen. Der nächste Lauf holt Fehlendes nach |
+| 2 | Sicherheitsbremse | siehe unten |
+
+## Sicherheitsbremse
+
+Würden auf einmal ungewöhnlich viele Kontakte verschwinden, löscht das Skript nichts und meldet `BLOCKED`. Neue und geänderte Kontakte schreibt es trotzdem.
+
+1. `.\Sync-GalContacts.ps1 -WhatIf` starten und prüfen, wer fehlt.
+2. Meist ist eine Regel zu eng oder ein Attribut wurde umbenannt, etwa die Firma. Dann die Gruppe berichtigen.
+3. Ist der Rückgang echt, einmal mit `-AllowMassDelete` starten.
+
+Ist die Quelle ganz leer, greift die Bremse immer.
+
+## Zertifikat erneuern
+
+Läuft es ab, scheitert jeder Lauf bei der Anmeldung. Eine Erinnerung einrichten, das Skript warnt nicht vorher.
+
+1. Neues Zertifikat anlegen und zusätzlich zum alten in der App hochladen ([Einrichtung](einrichtung.md), Schritte 2 und 3).
+2. Neuen Fingerabdruck unter **Connection** eintragen und speichern. Bei einem gMSA das Leserecht auf den Schlüssel vergeben.
+3. Einen Lauf abwarten, dann das alte Zertifikat in der App und auf dem Rechner entfernen.
+
+## Häufige Meldungen
+
+| Meldung | Ursache und Abhilfe |
+|---|---|
+| `Certificate … not found in the computer or user store` | Falscher Fingerabdruck, oder das Zertifikat liegt im Speicher eines anderen Benutzers |
+| `No access to the private key of certificate …` | Das Konto darf den Schlüssel nicht lesen, siehe Einrichtung, Schritt 7 |
+| HTTP 403 bei einem Postfach | Kein Schreibrecht. Bei der Begrenzung auf eine Gruppe: Postfach ist kein direktes Mitglied, oder die Änderung ist jünger als 2 Stunden |
+| `Another run with this configuration is still active` | Der vorige Lauf arbeitet noch |
+| `… does not exist in Exchange Online` | Eine feste Adresse in einer Gruppe gibt es nicht mehr. Aus der Gruppe nehmen |
+| `… recipients are not readable in Graph; their contacts stay unchanged` | Exchange kennt die Empfänger, Graph liefert sie nicht. Ihre Kontakte bleiben vorsichtshalber stehen |
+| `unknown setting '…'` | Tippfehler in der Konfiguration, die erlaubten Namen stehen dahinter |
+| `address list '…' not found or empty` | Name der Adressliste prüfen |
+| `The list of served mailboxes is damaged` | `served-mailboxes.json` aus einer Sicherung zurückholen |
+
+## Häufige Fragen
+
+**Warum ist ein ausgeschiedener Kollege noch da?** Ein deaktiviertes Konto steht weiter in der GAL. Erst wenn es ausgeblendet oder gelöscht ist oder nicht mehr zur Gruppe gehört, verschwindet der Kontakt beim nächsten Lauf.
+
+**Darf ich einen übernommenen Kontakt ändern?** Nein, der nächste Lauf stellt ihn wieder her. Eigene Notizen gehören in einen eigenen Kontakt.
+
+**Kann ich eigene Kontakte in denselben Ordner legen?** Ja, das Skript fasst sie nie an. Übersichtlicher ist ein eigener Ordner.
+
+**Wie werde ich alles wieder los?** Für jedes Profil `.\Sync-GalContacts.ps1 -RemoveProfile <Name>`, dann `.\Install-GalSyncTask.ps1 -Remove`, dann die App in Entra löschen. Diese Reihenfolge einhalten: Ohne App kann das Skript nicht mehr aufräumen.

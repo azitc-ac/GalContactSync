@@ -4,6 +4,14 @@ Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Onlin
 
 **Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern, Fotos, 5.000 Kontakte in einem Postfach und die Begrenzung auf die Zielgruppe. Noch nicht ausprobiert: die Einrichtung als geplante Aufgabe und viele große Postfächer gleichzeitig.
 
+![Zuweisung im Fenster](docs/bilder/zuweisung.png)
+
+| Dokument | Inhalt |
+|---|---|
+| Diese Seite | Arbeitsweise, Aufruf und alle Einstellungen |
+| [Einrichtung](docs/einrichtung.md) | Schritt für Schritt vom Zertifikat bis zum ersten Lauf |
+| [Betrieb und Fehlersuche](docs/betrieb.md) | Protokoll, Sicherheitsbremse, Zertifikat erneuern, Meldungen |
+
 ## So arbeitet es
 
 - Personen werden zu **Gruppen** zusammengefasst: fest, nach Regeln wie Company = Contoso, aus vorhandenen Verteilern oder alle.
