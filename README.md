@@ -39,6 +39,19 @@ New-ManagementRoleAssignment -App <ClientId> -Role 'Application Contacts.ReadWri
 
 Es zählen nur direkte Mitglieder der Gruppe. Änderungen wirken nach 30 Minuten bis 2 Stunden. Postfächer, die aus der Gruppe fallen, kann das Skript nicht mehr aufräumen.
 
+## Oberfläche
+
+```powershell
+pwsh -File .\GalContactSync-UI.ps1
+```
+
+- **Connection:** Anmeldung der App eintragen, dann „Load people“. Das liest nur.
+- **Groups:** Gruppen anlegen, fest oder nach Regel. Rechts steht sofort, wer gerade dazugehört.
+- **Who gets what:** Empfängergruppen, Kontaktgruppen und Ordner wählen. Ein Satz fasst zusammen, wie viele Postfächer wie viele Kontakte bekommen.
+- **Preview** zeigt je Postfach, was sich ändern würde, auch vor dem Speichern. **Run now** schreibt.
+
+Das Fenster bearbeitet dieselbe Konfigurationsdatei wie das Skript und braucht Windows. Beim Speichern gehen Kommentare in der Datei verloren, die vorige Fassung bleibt als `.bak`. Nicht im Fenster: `Types`, `Fields`, `-AllowMassDelete` und die allgemeinen Einstellungen. Sie bleiben beim Speichern erhalten.
+
 ## Aufruf
 
 ```powershell

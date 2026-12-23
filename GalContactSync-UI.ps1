@@ -1,0 +1,533 @@
+﻿#Requires -Version 7.4
+<#
+.SYNOPSIS
+    Window for GalContactSync: groups of people, who gets which contacts, preview and run.
+.DESCRIPTION
+    Edits the same configuration file that Sync-GalContacts.ps1 uses. Loading people only reads from the tenant.
+    Contacts are only written by "Run now".
+.PARAMETER ConfigPath
+    Configuration file, default GalContactSync.config.psd1 next to the script. It is created if it does not exist.
+.PARAMETER NoShow
+    Builds the window without showing it (tests).
+#>
+[CmdletBinding()]
+param([string]$ConfigPath = (Join-Path $PSScriptRoot 'GalContactSync.config.psd1'), [switch]$NoShow)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+. (Join-Path $PSScriptRoot 'GalSync-Functions.ps1')
+
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="GalContactSync" Width="1120" Height="780" MinWidth="940" MinHeight="620" WindowStartupLocation="CenterScreen"
+        Background="#F4F5F7" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="14,6"/><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#B9BEC7"/>
+      <Setter Property="Foreground" Value="#1F2937"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.85"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#111827"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.45"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Main" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#1D5FBF"/><Setter Property="BorderBrush" Value="#1D5FBF"/><Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style TargetType="TextBox"><Setter Property="Padding" Value="6,5"/><Setter Property="BorderBrush" Value="#B9BEC7"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <Style TargetType="ComboBox"><Setter Property="Padding" Value="8,5"/></Style>
+    <Style TargetType="CheckBox"><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Margin" Value="0,4"/></Style>
+    <Style x:Key="H" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,16,0,4"/></Style>
+    <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="Foreground" Value="#5B6472"/><Setter Property="FontSize" Value="12.5"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,2,0,4"/></Style>
+    <Style TargetType="TabItem"><Setter Property="Padding" Value="18,8"/><Setter Property="FontSize" Value="15"/></Style>
+    <DataTemplate x:Key="Row"><StackPanel Margin="6,7"><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding Sub}" Foreground="#5B6472" FontSize="12.5" TextWrapping="Wrap"/></StackPanel></DataTemplate>
+  </Window.Resources>
+  <Grid Margin="16">
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <TabControl x:Name="Tabs" Background="White" BorderBrush="#D5D9E0">
+      <TabItem Header="Who gets what" x:Name="TabProfiles">
+        <Grid Margin="14"><Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <DockPanel Margin="0,0,18,0">
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0"><Button x:Name="ProfileAdd" Content="New assignment" Margin="0,0,8,0"/><Button x:Name="ProfileDelete" Content="Delete"/></StackPanel>
+            <ListBox x:Name="ProfileList" ItemTemplate="{StaticResource Row}" BorderBrush="#D5D9E0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+          </DockPanel>
+          <TextBlock x:Name="ProfileEmpty" Grid.Column="1" Style="{StaticResource Hint}" FontSize="14" VerticalAlignment="Center" HorizontalAlignment="Center" Text="Create groups first, then an assignment: who gets which contacts."/>
+          <ScrollViewer x:Name="ProfileEdit" Grid.Column="1" VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,12,0">
+            <Border Background="#EAF1FB" CornerRadius="4" Padding="12,9"><TextBlock x:Name="ProfileSentence" TextWrapping="Wrap"/></Border>
+            <TextBlock Style="{StaticResource H}" Text="Name"/><TextBox x:Name="ProfileName" MaxWidth="420" HorizontalAlignment="Left" Width="420"/>
+            <TextBlock x:Name="ProfileNameHint" Style="{StaticResource Hint}" Text="Cannot be changed after saving: it marks the contacts in the mailboxes."/>
+            <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Style="{StaticResource H}" Text="These people get contacts"/><Border BorderBrush="#D5D9E0" BorderThickness="1" CornerRadius="4" Padding="10,4"><ScrollViewer MaxHeight="190" MinHeight="60" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ProfileRecipients"/></ScrollViewer></Border></StackPanel>
+              <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource H}" Text="These people are the contacts"/><Border BorderBrush="#D5D9E0" BorderThickness="1" CornerRadius="4" Padding="10,4"><ScrollViewer MaxHeight="190" MinHeight="60" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ProfileContacts"/></ScrollViewer></Border></StackPanel>
+            </Grid>
+            <TextBlock Style="{StaticResource H}" Text="Folder in the mailbox"/>
+            <StackPanel Orientation="Horizontal"><ComboBox x:Name="FolderBelow" Width="220" Margin="0,0,8,0"><ComboBoxItem Content="Subfolder of Contacts" Tag="Contacts"/><ComboBoxItem Content="Next to Contacts" Tag="Mailbox"/></ComboBox><TextBox x:Name="FolderPath" Width="300"/></StackPanel>
+            <TextBlock x:Name="FolderHint" Style="{StaticResource Hint}"/>
+            <TextBlock Style="{StaticResource H}" Text="Options"/>
+            <CheckBox x:Name="DeleteMissing" Content="Remove contacts again when somebody leaves a group"/>
+            <CheckBox x:Name="Photos" Content="Copy profile photos"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0"><TextBlock Text="Outlook category (optional)" VerticalAlignment="Center" Margin="0,0,10,0"/><TextBox x:Name="Category" Width="200"/></StackPanel>
+          </StackPanel></ScrollViewer>
+        </Grid>
+      </TabItem>
+      <TabItem Header="Groups" x:Name="TabGroups">
+        <Grid Margin="14"><Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition/><ColumnDefinition Width="270"/></Grid.ColumnDefinitions>
+          <DockPanel Margin="0,0,18,0">
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0"><Button x:Name="GroupAdd" Content="New group" Margin="0,0,8,0"/><Button x:Name="GroupDelete" Content="Delete"/></StackPanel>
+            <ListBox x:Name="GroupList" ItemTemplate="{StaticResource Row}" BorderBrush="#D5D9E0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+          </DockPanel>
+          <TextBlock x:Name="GroupEmpty" Grid.Column="1" Style="{StaticResource Hint}" FontSize="14" VerticalAlignment="Center" HorizontalAlignment="Center" Text="A group collects people. It can receive contacts or be the contacts."/>
+          <ScrollViewer x:Name="GroupEdit" Grid.Column="1" VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,16,0">
+            <TextBlock Style="{StaticResource H}" Margin="0,0,0,4" Text="Name"/><TextBox x:Name="GroupName"/>
+            <CheckBox x:Name="GroupAll" Margin="0,12,0,0" Content="Everybody"/>
+            <StackPanel x:Name="GroupParts">
+              <TextBlock Style="{StaticResource H}" Text="By rule (follows changes automatically)"/>
+              <StackPanel x:Name="GroupRules"/>
+              <Button x:Name="RuleAdd" Content="Add rule" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+              <TextBlock Style="{StaticResource Hint}" Text="* is a wildcard, for example Contoso*"/>
+              <TextBlock Style="{StaticResource H}" Text="Fixed people"/>
+              <WrapPanel x:Name="GroupMembers"/>
+              <ComboBox x:Name="MemberSearch" IsEditable="True" IsTextSearchEnabled="False" StaysOpenOnEdit="True" Margin="0,4,0,0"/>
+              <TextBlock Style="{StaticResource Hint}" Text="Type part of a name or address and choose, or enter a full address and press Enter."/>
+              <TextBlock Style="{StaticResource H}" Text="Members of mail groups (one address per line)"/><TextBox x:Name="GroupMembersOf" AcceptsReturn="True" MinHeight="34" VerticalContentAlignment="Top"/>
+              <TextBlock Style="{StaticResource H}" Text="Address lists (one name per line)"/><TextBox x:Name="GroupLists" AcceptsReturn="True" MinHeight="34" VerticalContentAlignment="Top"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource H}" Text="Never include"/><TextBox x:Name="GroupExclude" AcceptsReturn="True" MinHeight="34" VerticalContentAlignment="Top"/>
+            <TextBlock Style="{StaticResource Hint}" Text="One address per line, * is a wildcard, for example svc-*@contoso.com"/>
+          </StackPanel></ScrollViewer>
+          <DockPanel Grid.Column="2"><TextBlock x:Name="GroupCount" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
+            <TextBlock x:Name="GroupCountHint" DockPanel.Dock="Top" Style="{StaticResource Hint}"/>
+            <ListBox x:Name="GroupPeople" ItemTemplate="{StaticResource Row}" BorderBrush="#D5D9E0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/></DockPanel>
+        </Grid>
+      </TabItem>
+      <TabItem Header="Connection" x:Name="TabConnection">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="18" MaxWidth="640" HorizontalAlignment="Left">
+          <TextBlock TextWrapping="Wrap" Text="The app registration needs a certificate, not a password. The README describes its permissions."/>
+          <TextBlock Style="{StaticResource H}" Text="Tenant (for example contoso.onmicrosoft.com)"/><TextBox x:Name="Organization"/>
+          <TextBlock Style="{StaticResource H}" Text="Tenant ID"/><TextBox x:Name="TenantId"/>
+          <TextBlock Style="{StaticResource H}" Text="Application (client) ID"/><TextBox x:Name="ClientId"/>
+          <TextBlock Style="{StaticResource H}" Text="Certificate thumbprint"/><ComboBox x:Name="CertificateThumbprint" IsEditable="True"/>
+          <TextBlock x:Name="CertHint" Style="{StaticResource Hint}"/>
+          <Button x:Name="Load" Style="{StaticResource Main}" Content="Load people" HorizontalAlignment="Left" Margin="0,18,0,0"/>
+          <TextBlock Style="{StaticResource Hint}" Text="Reads names, companies and departments from Exchange Online so that groups can be checked here. Changes nothing."/>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+      <TabItem Header="Result" x:Name="TabResult">
+        <DockPanel Margin="14"><TextBlock x:Name="ResultTitle" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8" Text="Preview or Run now shows the result here."/>
+          <TextBox x:Name="Output" IsReadOnly="True" FontFamily="Consolas" FontSize="12.5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/></DockPanel>
+      </TabItem>
+    </TabControl>
+    <DockPanel Grid.Row="1" Margin="0,12,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="Save" Content="Save" Margin="0,0,8,0"/><Button x:Name="Preview" Content="Preview" Margin="0,0,8,0"/><Button x:Name="Run" Style="{StaticResource Main}" Content="Run now"/></StackPanel>
+      <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0"/>
+    </DockPanel>
+  </Grid>
+</Window>
+'@
+
+$ui = @{ Window = [Windows.Markup.XamlReader]::Load([Xml.XmlNodeReader]::new($xaml)) }
+foreach ($n in $xaml.SelectNodes('//*[@*[local-name()="Name" and namespace-uri()="http://schemas.microsoft.com/winfx/2006/xaml"]]')) {
+    $name = $n.GetAttribute('Name', 'http://schemas.microsoft.com/winfx/2006/xaml'); $c = $ui.Window.FindName($name); if ($c) { $ui[$name] = $c }
+}
+# Typed and chosen text of an editable list
+$comboText = [ComponentModel.DependencyPropertyDescriptor]::FromProperty([Windows.Controls.ComboBox]::TextProperty, [Windows.Controls.ComboBox])
+# Directory: $null = not loaded. Filling: controls are being filled, their events do not mean input by the user.
+$app = @{ Config = $null; Directory = $null; MemberIds = @{}; Dirty = $false; Filling = $false; SavedProfiles = @(); Job = $null; Ask = $null }
+
+#region ------------------------------------------------------------ model
+function Read-UiConfig {
+    $app.Config = [ordered]@{ TenantId = ''; ClientId = ''; CertificateThumbprint = ''; Organization = ''; Groups = @(); Profiles = @() }
+    if (Test-Path -LiteralPath $ConfigPath) {
+        $raw = Import-PowerShellDataFile -LiteralPath $ConfigPath
+        foreach ($k in $raw.Keys | Sort-Object) { $app.Config[$k] = $raw[$k] }
+    }
+    $app.Config.Groups = @($app.Config.Groups | Where-Object { $_ } | ForEach-Object {
+            $g = [ordered]@{ Name = $_.Name; All = [bool]$_.All }
+            foreach ($k in 'Rules', 'Members', 'MembersOf', 'AddressLists', 'Exclude') { $g[$k] = @($_[$k] | Where-Object { $_ }) }
+            # The file is read without order; a fixed order keeps it comparable.
+            $g.Rules = @($g.Rules | ForEach-Object { $r = [ordered]@{}; foreach ($k in $script:GalRuleFields.Keys) { if ($_.ContainsKey($k)) { $r[$k] = $_[$k] } }; $r })
+            $g })
+    $app.Config.Profiles = @($app.Config.Profiles | Where-Object { $_ } | ForEach-Object {
+            $p = [ordered]@{ Name = $_.Name; Recipients = @($_.Recipients | Where-Object { $_ }); Contacts = @($_.Contacts | Where-Object { $_ }) }
+            $f = $_.TargetFolder; $p.TargetFolder = [ordered]@{ Below = $(if ($f.Below) { $f.Below } else { 'Contacts' }); Path = "$($f.Path)" }
+            foreach ($k in $_.Keys | Sort-Object) { if (-not $p.Contains($k)) { $p[$k] = $_[$k] } }
+            $p })
+    $app.SavedProfiles = @($app.Config.Profiles | ForEach-Object { $_.Name }); $app.Dirty = $false
+}
+
+function Get-UiConfigToSave {
+    # Empty settings are left out so that the file stays readable.
+    $c = [ordered]@{}
+    foreach ($k in $app.Config.Keys) { if ($k -notin 'Groups', 'Profiles') { $c[$k] = $app.Config[$k] } }
+    $c.Groups = @($app.Config.Groups | ForEach-Object {
+            $g = [ordered]@{ Name = $_.Name }
+            if ($_.All) { $g.All = $true }
+            foreach ($k in 'Rules', 'Members', 'MembersOf', 'AddressLists') { if (-not $_.All -and $_[$k].Count) { $g[$k] = $_[$k] } }
+            if ($_.Exclude.Count) { $g.Exclude = $_.Exclude }
+            $g })
+    $c.Profiles = @($app.Config.Profiles | ForEach-Object { $p = [ordered]@{}; foreach ($k in $_.Keys) { if ($k -ne 'Category' -or $_[$k]) { $p[$k] = $_[$k] } }; $p })
+    return $c
+}
+
+function Get-UiGroup { $i = $ui.GroupList.SelectedIndex; if ($i -ge 0) { $app.Config.Groups[$i] } }
+function Get-UiProfile { $i = $ui.ProfileList.SelectedIndex; if ($i -ge 0) { $app.Config.Profiles[$i] } }
+function ConvertTo-UiGroup($Group) { $h = @{}; foreach ($k in $Group.Keys) { $h[$k] = $Group[$k] }; $h.Rules = @($Group.Rules | ForEach-Object { $r = @{}; foreach ($k in $_.Keys) { if ("$($_[$k])") { $r[$k] = "$($_[$k])" } }; if ($r.Count) { $r } }); $h }
+
+function Get-UiPeople([string[]]$Names) {
+    # People of these groups according to the loaded directory, with the same functions as the real run
+    $groups = @($app.Config.Groups | ForEach-Object { ConvertTo-UiGroup $_ })
+    @(if ($Names) { Get-GalProfileRecipients $Names $groups $app.Directory $app.MemberIds })
+}
+
+function Get-UiGroupText($Group) {
+    if ($Group.All) { return 'Everybody' }
+    $t = @()
+    foreach ($r in $Group.Rules) { $s = @($r.Keys | Where-Object { "$($r[$_])" } | ForEach-Object { "$_ = $($r[$_])" }) -join ' and '; if ($s) { $t += $s } }
+    if ($Group.Members.Count) { $t += "$($Group.Members.Count) fixed" }
+    if ($Group.MembersOf.Count) { $t += "members of $($Group.MembersOf -join ', ')" }
+    if ($Group.AddressLists.Count) { $t += "list $($Group.AddressLists -join ', ')" }
+    if ($t.Count) { $t -join ' or ' } else { 'Nobody yet' }
+}
+#endregion
+
+#region ------------------------------------------------------------ display
+function Set-UiStatus([string]$Text, [string]$Kind = 'Info') {
+    $ui.Status.Text = $Text
+    $ui.Status.Foreground = switch ($Kind) { 'Error' { '#A4161A' } 'Ok' { '#186A2B' } default { '#374151' } }
+}
+function Set-UiDirty { if (-not $app.Filling) { $app.Dirty = $true; Set-UiStatus 'Not saved yet.' } }
+function New-UiRow([string]$Title, [string]$Sub) { [pscustomobject]@{ Title = $Title; Sub = $Sub } }
+
+function Update-UiLists {
+    # Refreshes the texts of both lists without changing the selection
+    $was = $app.Filling; $app.Filling = $true
+    foreach ($l in 'GroupList', 'ProfileList') {
+        $i = $ui[$l].SelectedIndex
+        $rows = if ($l -eq 'GroupList') { @($app.Config.Groups | ForEach-Object { New-UiRow $_.Name (Get-UiGroupText $_) }) }
+        else { @($app.Config.Profiles | ForEach-Object { New-UiRow $_.Name $(if ($_.Recipients.Count -and $_.Contacts.Count) { "$($_.Contacts -join ', ') for $($_.Recipients -join ', ')" } else { 'Not complete yet' }) }) }
+        $ui[$l].ItemsSource = [object[]]$rows
+        $ui[$l].SelectedIndex = [Math]::Min($i, $rows.Count - 1)
+    }
+    $app.Filling = $was
+}
+
+function Update-UiGroupPeople {
+    $g = Get-UiGroup
+    if (-not $g) { $ui.GroupCount.Text = ''; $ui.GroupCountHint.Text = ''; $ui.GroupPeople.ItemsSource = $null; return }
+    if ($null -eq $app.Directory) { $ui.GroupCount.Text = 'People not loaded'; $ui.GroupCountHint.Text = 'Use "Load people" on the Connection page to see who belongs to this group.'; $ui.GroupPeople.ItemsSource = $null; return }
+    try {
+        $people = @(Get-UiPeople $g.Name | Sort-Object DisplayName)
+        $new = @($g.MembersOf | Where-Object { -not $app.MemberIds.ContainsKey($_) })
+        $mbx = @(Select-GalMailboxes $people).Count; $con = @(Select-GalContacts $people @('UserMailbox', 'MailUser', 'MailContact')).Count
+        $ui.GroupCount.Text = "$($people.Count) $(if ($people.Count -eq 1) { 'match' } else { 'matches' })"
+        $ui.GroupCountHint.Text = "$mbx can receive contacts, $con can be contacts.$(if ($people.Count -gt 200) { ' The first 200 are shown.' })$(if ($new.Count) { " Not counted until people are loaded again: $($new -join ', ')" })"
+        $ui.GroupPeople.ItemsSource = [object[]]@($people | Select-Object -First 200 | ForEach-Object { New-UiRow $_.DisplayName ((@("$($_.PrimarySmtpAddress)", $_.Company, $_.Department) | Where-Object { $_ }) -join ', ') })
+    } catch { $ui.GroupCount.Text = 'Cannot be checked'; $ui.GroupCountHint.Text = $_.Exception.Message; $ui.GroupPeople.ItemsSource = $null }
+}
+
+function Update-UiSentence {
+    $p = Get-UiProfile; if (-not $p) { return }
+    $path = "$($p.TargetFolder.Path)".Trim('\'); $folder = if ($p.TargetFolder.Below -eq 'Mailbox') { $path } elseif ($path) { "Contacts\$path" } else { 'Contacts' }
+    $ui.FolderHint.Text = if ($path) { "The folder is created if it does not exist. Several levels: Company\Germany. After a change the contacts move." }
+    elseif ($p.TargetFolder.Below -eq 'Mailbox') { 'Please enter a folder name.' } else { 'Empty: directly in the built-in Contacts folder.' }
+    if (-not $p.Recipients.Count -or -not $p.Contacts.Count) { $ui.ProfileSentence.Text = 'Choose at least one group on each side.'; return }
+    if ($null -eq $app.Directory) { $ui.ProfileSentence.Text = "$($p.Recipients -join ', ') get the contacts of $($p.Contacts -join ', ') in the folder $folder."; return }
+    try {
+        $m = @(Select-GalMailboxes (Get-UiPeople $p.Recipients)).Count
+        $c = @(Select-GalContacts (Get-UiPeople $p.Contacts) $(if ($p.Types) { @($p.Types) } else { @('UserMailbox', 'MailUser', 'MailContact') })).Count
+        $ui.ProfileSentence.Text = "$m $(if ($m -eq 1) { 'mailbox gets' } else { 'mailboxes get' }) $c $(if ($c -eq 1) { 'contact' } else { 'contacts' }) in the folder $folder."
+    } catch { $ui.ProfileSentence.Text = $_.Exception.Message }
+}
+
+function Show-UiProfile {
+    $p = Get-UiProfile; $app.Filling = $true
+    $ui.ProfileEdit.Visibility = if ($p) { 'Visible' } else { 'Collapsed' }; $ui.ProfileEmpty.Visibility = if ($p) { 'Collapsed' } else { 'Visible' }; $ui.ProfileDelete.IsEnabled = [bool]$p
+    if ($p) {
+        $saved = $p.Name -in $app.SavedProfiles
+        $ui.ProfileName.Text = $p.Name; $ui.ProfileName.IsEnabled = -not $saved
+        foreach ($side in 'Recipients', 'Contacts') {
+            $panel = $ui["Profile$side"]; $panel.Children.Clear()
+            foreach ($g in $app.Config.Groups) {
+                $b = [Windows.Controls.CheckBox]::new(); $b.Content = $g.Name.Replace('_', '__'); $b.Tag = @{ Side = $side; Group = $g.Name }; $b.IsChecked = $g.Name -in $p[$side]; $b.ToolTip = Get-UiGroupText $g
+                $b.Add_Click({
+                        $p = Get-UiProfile; $s = $this.Tag.Side; $n = $this.Tag.Group
+                        $p[$s] = @(@($p[$s] | Where-Object { $_ -ne $n }) + @(if ($this.IsChecked) { $n })); Set-UiDirty; Update-UiLists; Update-UiSentence
+                    })
+                $null = $panel.Children.Add($b)
+            }
+            if (-not $app.Config.Groups.Count) { $x = [Windows.Controls.TextBlock]::new(); $x.Text = 'No groups yet. Create them on the Groups page.'; $x.TextWrapping = 'Wrap'; $null = $panel.Children.Add($x) }
+        }
+        $ui.FolderBelow.SelectedIndex = if ($p.TargetFolder.Below -eq 'Mailbox') { 1 } else { 0 }; $ui.FolderPath.Text = "$($p.TargetFolder.Path)"
+        $ui.DeleteMissing.IsChecked = -not $p.Contains('DeleteMissing') -or $p.DeleteMissing; $ui.Photos.IsChecked = [bool]$p.Photos; $ui.Category.Text = "$($p.Category)"
+        Update-UiSentence
+    }
+    $app.Filling = $false
+}
+
+function Show-UiRules {
+    # One box per rule; conditions inside a box are joined by "and", the boxes by "or"
+    $g = Get-UiGroup; $ui.GroupRules.Children.Clear(); if (-not $g) { return }
+    for ($i = 0; $i -lt $g.Rules.Count; $i++) {
+        if ($i) { $o = [Windows.Controls.TextBlock]::new(); $o.Text = 'or'; $o.Margin = '4,2'; $null = $ui.GroupRules.Children.Add($o) }
+        $box = [Windows.Controls.Border]::new(); $box.BorderBrush = '#D5D9E0'; $box.BorderThickness = 1; $box.CornerRadius = 4; $box.Padding = '8,4'; $stack = [Windows.Controls.StackPanel]::new(); $box.Child = $stack
+        foreach ($k in @($g.Rules[$i].Keys)) {
+            $row = [Windows.Controls.DockPanel]::new(); $row.Margin = '0,3'
+            $f = [Windows.Controls.ComboBox]::new(); $f.Width = 150; $f.ItemsSource = [string[]]@($script:GalRuleFields.Keys); $f.SelectedItem = $k; $f.Tag = @{ Rule = $i; Field = $k }
+            $e = [Windows.Controls.TextBlock]::new(); $e.Text = '='; $e.Margin = '8,0'; $e.VerticalAlignment = 'Center'
+            $x = [Windows.Controls.Button]::new(); $x.Content = 'Remove'; $x.Padding = '8,4'; $x.Margin = '8,0,0,0'; $x.Tag = $f.Tag; [Windows.Controls.DockPanel]::SetDock($x, 'Right')
+            # Editable list: known values help against typing errors
+            $v = [Windows.Controls.ComboBox]::new(); $v.IsEditable = $true; $v.IsTextSearchEnabled = $false; $v.Tag = $f.Tag
+            if ($app.Directory) { $prop = $script:GalRuleFields[$k]; $v.ItemsSource = [string[]]@($app.Directory | ForEach-Object { "$($_.$prop)".Trim() } | Where-Object { $_ } | Sort-Object -Unique | Select-Object -First 500) }
+            $v.Text = "$($g.Rules[$i][$k])"
+            foreach ($c in $x, $f, $e, $v) { $null = $row.Children.Add($c) }
+            $f.Add_SelectionChanged({
+                    $g = Get-UiGroup; $t = $this.Tag; $new = "$($this.SelectedItem)"; $r = $g.Rules[$t.Rule]
+                    if ($new -eq $t.Field) { return }
+                    if ($r.Contains($new)) { Set-UiStatus "This rule already has a condition for $new. Use Add rule for an alternative." Error; $this.SelectedItem = $t.Field; return }
+                    $n = [ordered]@{}; foreach ($q in $r.Keys) { if ($q -eq $t.Field) { $n[$new] = '' } else { $n[$q] = $r[$q] } }
+                    $g.Rules[$t.Rule] = $n; Set-UiDirty; Show-UiRules; Update-UiLists; Update-UiGroupPeople
+                })
+            $comboText.AddValueChanged($v, [EventHandler] {
+                    param($s) $g = Get-UiGroup; $t = $s.Tag; if ($g -and $t -and $s.Text -cne "$($g.Rules[$t.Rule][$t.Field])") { $g.Rules[$t.Rule][$t.Field] = $s.Text.Trim(); Set-UiDirty; Update-UiLists; Update-UiGroupPeople }
+                })
+            $x.Add_Click({
+                    $g = Get-UiGroup; $t = $this.Tag; $n = [ordered]@{}; foreach ($q in $g.Rules[$t.Rule].Keys) { if ($q -ne $t.Field) { $n[$q] = $g.Rules[$t.Rule][$q] } }
+                    $all = [Collections.Generic.List[object]]::new(); for ($j = 0; $j -lt $g.Rules.Count; $j++) { if ($j -ne $t.Rule) { $all.Add($g.Rules[$j]) } elseif ($n.Count) { $all.Add($n) } }
+                    $g.Rules = $all.ToArray(); Set-UiDirty; Show-UiRules; Update-UiLists; Update-UiGroupPeople
+                })
+            $null = $stack.Children.Add($row)
+        }
+        $a = [Windows.Controls.Button]::new(); $a.Content = 'and ...'; $a.Padding = '8,3'; $a.HorizontalAlignment = 'Left'; $a.Margin = '0,3'; $a.Tag = $i
+        $a.Add_Click({ $r = (Get-UiGroup).Rules[$this.Tag]; $k = @($script:GalRuleFields.Keys | Where-Object { -not $r.Contains($_) })[0]; $r[$k] = ''; Set-UiDirty; Show-UiRules })
+        $null = $stack.Children.Add($a); $null = $ui.GroupRules.Children.Add($box)
+    }
+}
+
+function Show-UiMembers {
+    $g = Get-UiGroup; $ui.GroupMembers.Children.Clear(); if (-not $g) { return }
+    foreach ($m in $g.Members) {
+        $who = if ($app.Directory) { @($app.Directory | Where-Object { Test-GalMember $_ $m })[0] }
+        $b = [Windows.Controls.Button]::new(); $b.Padding = '8,3'; $b.Margin = '0,3,6,3'; $b.Tag = $m; $b.ToolTip = "$m - click to remove"
+        $b.Content = "$(if ($who) { $who.DisplayName } else { $m })$(if ($app.Directory -and -not $who) { ' (not found)' })  x".Replace('_', '__')
+        $b.Add_Click({ $g = Get-UiGroup; $n = $this.Tag; $g.Members = @($g.Members | Where-Object { $_ -ne $n }); Set-UiDirty; Show-UiMembers; Update-UiLists; Update-UiGroupPeople })
+        $null = $ui.GroupMembers.Children.Add($b)
+    }
+}
+
+function Show-UiGroup {
+    $g = Get-UiGroup; $app.Filling = $true
+    $ui.GroupEdit.Visibility = if ($g) { 'Visible' } else { 'Collapsed' }; $ui.GroupEmpty.Visibility = if ($g) { 'Collapsed' } else { 'Visible' }; $ui.GroupDelete.IsEnabled = [bool]$g
+    if ($g) {
+        $ui.GroupName.Text = $g.Name; $ui.GroupAll.IsChecked = $g.All; $ui.GroupParts.Visibility = if ($g.All) { 'Collapsed' } else { 'Visible' }
+        $ui.GroupMembersOf.Text = $g.MembersOf -join "`r`n"; $ui.GroupLists.Text = $g.AddressLists -join "`r`n"; $ui.GroupExclude.Text = $g.Exclude -join "`r`n"; $ui.MemberSearch.Text = ''
+    }
+    Show-UiRules; Show-UiMembers; Update-UiGroupPeople; $app.Filling = $false
+}
+
+function Show-UiConnection {
+    $app.Filling = $true
+    $found = foreach ($place in 'LocalMachine', 'CurrentUser') {
+        $s = [Security.Cryptography.X509Certificates.X509Store]::new('My', $place)
+        try { $s.Open('ReadOnly'); foreach ($c in $s.Certificates) { if ($c.HasPrivateKey -and $c.NotAfter -gt (Get-Date)) { [pscustomobject]@{ Thumbprint = $c.Thumbprint; Text = "$($c.Subject), valid until $($c.NotAfter.ToString('yyyy-MM-dd')), $(if ($place -eq 'LocalMachine') { 'computer' } else { 'user' }) store" } } } } catch { } finally { $s.Dispose() }
+    }
+    $app.Certificates = @($found); $ui.CertificateThumbprint.ItemsSource = [string[]]@($found | ForEach-Object Thumbprint | Select-Object -Unique)
+    foreach ($k in 'Organization', 'TenantId', 'ClientId', 'CertificateThumbprint') { $ui[$k].Text = "$($app.Config[$k])" }
+    $app.Filling = $false; Update-UiCertHint
+}
+function Update-UiCertHint {
+    $t = "$($ui.CertificateThumbprint.Text)".Trim(); $c = @($app.Certificates | Where-Object Thumbprint -EQ $t)
+    $ui.CertHint.Text = if ($c.Count) { $c[0].Text } elseif ($t) { 'Not found on this computer.' } else { 'Choose a certificate of this computer or paste the thumbprint.' }
+}
+
+function Show-UiAll { Update-UiLists; Show-UiConnection; Show-UiGroup; Show-UiProfile }
+function Confirm-Ui([string]$Text, [string]$Buttons = 'YesNo') {
+    if ($app.Ask) { return & $app.Ask $Text $Buttons }      # tests answer here
+    "$([Windows.MessageBox]::Show($ui.Window, $Text, 'GalContactSync', $Buttons, 'Question'))"
+}
+#endregion
+
+#region ------------------------------------------------------------ actions
+function Save-Ui {
+    try {
+        Save-GalConfig $ConfigPath (Get-UiConfigToSave)
+        $app.SavedProfiles = @($app.Config.Profiles | ForEach-Object { $_.Name }); $app.Dirty = $false; Show-UiProfile
+        Set-UiStatus "Saved: $ConfigPath" Ok; return $true
+    } catch { Set-UiStatus "Not saved. $($_.Exception.Message)" Error; return $false }
+}
+
+function Set-UiBusy([bool]$Busy) { foreach ($b in 'Load', 'Preview', 'Run', 'Save', 'ProfileDelete') { $ui[$b].IsEnabled = -not $Busy }; if (-not $Busy) { $ui.ProfileDelete.IsEnabled = [bool](Get-UiProfile) } }
+
+$timer = [Windows.Threading.DispatcherTimer]::new(); $timer.Interval = [timespan]::FromMilliseconds(400)
+$timer.Add_Tick({ Update-UiJob })
+
+function Start-UiLoad {
+    foreach ($k in 'Organization', 'TenantId', 'ClientId', 'CertificateThumbprint') { if (-not "$($app.Config[$k])") { $ui.Tabs.SelectedItem = $ui.TabConnection; Set-UiStatus 'Please fill in all fields of the connection.' Error; return } }
+    $ps = [PowerShell]::Create()
+    $null = $ps.AddScript({
+            param($Functions, $Config, $MailGroups)
+            $ErrorActionPreference = 'Stop'; . $Functions
+            Import-Module ExchangeOnlineManagement -MinimumVersion 3.6.0
+            Connect-ExchangeOnline -AppId $Config.ClientId -CertificateThumbprint $Config.CertificateThumbprint -Organization $Config.Organization -ShowBanner:$false
+            try {
+                $fields = @('DisplayName', 'PrimarySmtpAddress', 'EmailAddresses', 'ExternalDirectoryObjectId', 'RecipientTypeDetails', 'HiddenFromAddressListsEnabled', 'AddressListMembership') + @($script:GalRuleFields.Values)
+                $people = @(Get-Recipient -ResultSize Unlimited -WarningAction SilentlyContinue | Select-Object $fields)
+            } finally { Disconnect-ExchangeOnline -Confirm:$false }
+            $script:GalContext = @{ TenantId = $Config.TenantId; ClientId = $Config.ClientId; Thumbprint = $Config.CertificateThumbprint; Token = $null; Throttled = 0 }
+            $ids = @{}; $problems = @()
+            foreach ($m in $MailGroups) { try { $ids[$m] = Get-GalGroupMembers $m } catch { $problems += $_.Exception.Message } }
+            [pscustomobject]@{ People = $people; Ids = $ids; Problems = $problems }
+        }).AddArgument((Join-Path $PSScriptRoot 'GalSync-Functions.ps1')).AddArgument(@{ TenantId = $app.Config.TenantId; ClientId = $app.Config.ClientId; CertificateThumbprint = $app.Config.CertificateThumbprint; Organization = $app.Config.Organization }).AddArgument([string[]]@($app.Config.Groups | ForEach-Object { $_.MembersOf } | Sort-Object -Unique))
+    $app.Job = @{ Kind = 'Load'; Shell = $ps; Handle = $ps.BeginInvoke() }
+    Set-UiBusy $true; Set-UiStatus 'Loading people from Exchange Online ...'; $timer.Start()
+}
+
+function Complete-UiLoad($Result) {
+    $app.Directory = @($Result.People); $app.MemberIds = $Result.Ids
+    Show-UiGroup; Show-UiProfile
+    if ($Result.Problems.Count) { Set-UiStatus "$($app.Directory.Count) recipients loaded. $($Result.Problems -join ' ')" Error } else { Set-UiStatus "$($app.Directory.Count) recipients loaded." Ok }
+}
+
+function Start-UiSync([string]$Title, [string[]]$More, [string]$Path, [scriptblock]$Done) {
+    $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
+    $list = @('-NoProfile', '-NonInteractive', '-File', "`"$(Join-Path $PSScriptRoot 'Sync-GalContacts.ps1')`"", '-ConfigPath', "`"$Path`"") + $More
+    $p = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $list -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $p.Handle      # otherwise ExitCode stays empty
+    $app.Job = @{ Kind = 'Sync'; Process = $p; Out = $out; Err = $err; Title = $Title; Temp = $(if ($Path -ne $ConfigPath) { $Path }); Done = $Done }
+    $ui.Tabs.SelectedItem = $ui.TabResult; $ui.ResultTitle.Text = "$Title is running ..."; $ui.Output.Text = ''; Set-UiBusy $true; Set-UiStatus "$Title is running ..."; $timer.Start()
+}
+
+function Read-UiFile([string]$Path) {
+    $s = [IO.FileStream]::new($Path, 'Open', 'Read', 'ReadWrite'); try { [IO.StreamReader]::new($s).ReadToEnd() -replace "`e\[[\d;]*m" } finally { $s.Dispose() }
+}
+
+function Update-UiJob {
+    $j = $app.Job; if (-not $j) { $timer.Stop(); return }
+    if ($j.Kind -eq 'Load') {
+        if (-not $j.Handle.IsCompleted) { return }
+        $timer.Stop(); $app.Job = $null; Set-UiBusy $false
+        try { $r = @($j.Shell.EndInvoke($j.Handle)); Complete-UiLoad $r[-1] } catch { Set-UiStatus "Loading failed. $($_.Exception.InnerException.Message ?? $_.Exception.Message)" Error } finally { $j.Shell.Dispose() }
+        return
+    }
+    $ended = $j.Process.HasExited; $text = Read-UiFile $j.Out
+    if ($text -ne $ui.Output.Text) { $ui.Output.Text = $text; $ui.Output.ScrollToEnd() }
+    if (-not $ended) { return }
+    $timer.Stop(); $app.Job = $null; $code = $j.Process.ExitCode; $e = Read-UiFile $j.Err
+    if ($e.Trim()) { $ui.Output.Text += "`r`n$e" }
+    Remove-Item $j.Out, $j.Err -ErrorAction SilentlyContinue; if ($j.Temp) { Remove-Item $j.Temp -ErrorAction SilentlyContinue }
+    Set-UiBusy $false
+    $say = switch ($code) { 0 { "$($j.Title) finished without errors." } 2 { "$($j.Title) finished. The safety brake prevented deletions, see below." } default { "$($j.Title) finished with errors, see below." } }
+    $ui.ResultTitle.Text = $say; Set-UiStatus $say $(if ($code) { 'Error' } else { 'Ok' })
+    if ($j.Done) { & $j.Done $code }
+}
+
+function Start-UiPreview {
+    # Also shows changes that are not saved yet
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "galsync-preview-$([guid]::NewGuid()).psd1"
+    try { Save-GalConfig $tmp (Get-UiConfigToSave) } catch { Set-UiStatus $_.Exception.Message Error; return }
+    Start-UiSync 'Preview' @('-WhatIf') $tmp
+}
+
+function Start-UiRun {
+    if ((Confirm-Ui "Write the contacts of all assignments to the mailboxes now?`n`nUse Preview first to see what would change.") -ne 'Yes') { return }
+    if ($app.Dirty -and -not (Save-Ui)) { return }
+    Start-UiSync 'Run' @() $ConfigPath
+}
+
+function Remove-UiProfile {
+    $p = Get-UiProfile; if (-not $p) { return }
+    if ($p.Name -in $app.SavedProfiles) {
+        $a = Confirm-Ui "Delete the assignment '$($p.Name)'.`n`nAlso remove its contacts from the mailboxes?`n`nYes: remove the contacts now, then delete the assignment`nNo: only delete the assignment, the contacts stay" 'YesNoCancel'
+        if ($a -notin 'Yes', 'No') { return }
+        if ($a -eq 'Yes') {
+            if ($app.Dirty) { Set-UiStatus 'Please save your changes first.' Error; return }
+            $app.Deleting = $p.Name
+            Start-UiSync 'Removing the contacts' @('-RemoveProfile', "`"$($p.Name)`"") $ConfigPath { param($Code) if ($Code -eq 0) { Remove-UiProfileEntry $app.Deleting } }
+            return
+        }
+    }
+    Remove-UiProfileEntry $p.Name
+}
+function Remove-UiProfileEntry([string]$Name) {
+    $app.Config.Profiles = @($app.Config.Profiles | Where-Object { $_.Name -ne $Name }); $app.Dirty = $true
+    Update-UiLists; Show-UiProfile; Set-UiStatus "Assignment '$Name' deleted. Not saved yet."
+}
+
+function New-UiName([string]$Base, [string[]]$Used) { $n = $Base; $i = 1; while ($n -in $Used) { $n = "$Base $((++$i))" }; $n }
+function Add-UiMember([string]$Address) {
+    $g = Get-UiGroup; $a = $Address.Trim(); if (-not $g -or $a -notmatch '^[^@\s]+@[^@\s]+$') { return }
+    if ($a -notin $g.Members) { $g.Members = @($g.Members) + $a; Set-UiDirty }
+    $app.Filling = $true; $ui.MemberSearch.IsDropDownOpen = $false; $ui.MemberSearch.ItemsSource = $null; $ui.MemberSearch.Text = ''; $app.Filling = $false
+    Show-UiMembers; Update-UiLists; Update-UiGroupPeople
+}
+#endregion
+
+#region ------------------------------------------------------------ events
+$ui.ProfileList.Add_SelectionChanged({ if (-not $app.Filling) { Show-UiProfile } })
+$ui.GroupList.Add_SelectionChanged({ if (-not $app.Filling) { Show-UiGroup } })
+$ui.Tabs.Add_SelectionChanged({ param($s, $e) if ($e.OriginalSource -eq $ui.Tabs -and $ui.Tabs.SelectedItem -eq $ui.TabProfiles) { Show-UiProfile } })
+$ui.ProfileAdd.Add_Click({
+        $n = New-UiName 'Company contacts' @($app.Config.Profiles | ForEach-Object { $_.Name })
+        $app.Config.Profiles = @($app.Config.Profiles) + @([ordered]@{ Name = $n; Recipients = @(); Contacts = @(); TargetFolder = [ordered]@{ Below = 'Contacts'; Path = 'Company contacts' }; DeleteMissing = $true; Photos = $false })
+        Set-UiDirty; Update-UiLists; $ui.ProfileList.SelectedIndex = $app.Config.Profiles.Count - 1; Show-UiProfile
+    })
+$ui.ProfileDelete.Add_Click({ Remove-UiProfile })
+$ui.ProfileName.Add_TextChanged({ $p = Get-UiProfile; if (-not $app.Filling -and $p) { $p.Name = $ui.ProfileName.Text.Trim(); Set-UiDirty; Update-UiLists } })
+$ui.FolderBelow.Add_SelectionChanged({ $p = Get-UiProfile; if (-not $app.Filling -and $p) { $p.TargetFolder = [ordered]@{ Below = $ui.FolderBelow.SelectedItem.Tag; Path = $ui.FolderPath.Text.Trim() }; Set-UiDirty; Update-UiSentence } })
+$ui.FolderPath.Add_TextChanged({ $p = Get-UiProfile; if (-not $app.Filling -and $p) { $p.TargetFolder = [ordered]@{ Below = $ui.FolderBelow.SelectedItem.Tag; Path = $ui.FolderPath.Text.Trim() }; Set-UiDirty; Update-UiSentence } })
+$ui.DeleteMissing.Add_Click({ (Get-UiProfile).DeleteMissing = [bool]$ui.DeleteMissing.IsChecked; Set-UiDirty })
+$ui.Photos.Add_Click({ (Get-UiProfile).Photos = [bool]$ui.Photos.IsChecked; Set-UiDirty })
+$ui.Category.Add_TextChanged({ $p = Get-UiProfile; if (-not $app.Filling -and $p) { $p.Category = $ui.Category.Text.Trim(); Set-UiDirty } })
+
+$ui.GroupAdd.Add_Click({
+        $n = New-UiName 'New group' @($app.Config.Groups | ForEach-Object { $_.Name })
+        $app.Config.Groups = @($app.Config.Groups) + @([ordered]@{ Name = $n; All = $false; Rules = @([ordered]@{ Company = '' }); Members = @(); MembersOf = @(); AddressLists = @(); Exclude = @() })
+        Set-UiDirty; Update-UiLists; $ui.GroupList.SelectedIndex = $app.Config.Groups.Count - 1; Show-UiGroup; $null = $ui.GroupName.Focus(); $ui.GroupName.SelectAll()
+    })
+$ui.GroupDelete.Add_Click({
+        $g = Get-UiGroup; $used = @($app.Config.Profiles | Where-Object { $g.Name -in $_.Recipients -or $g.Name -in $_.Contacts } | ForEach-Object { $_.Name })
+        if ($used.Count) { Set-UiStatus "'$($g.Name)' is used by: $($used -join ', '). Remove it there first." Error; return }
+        $app.Config.Groups = @($app.Config.Groups | Where-Object { $_ -ne $g }); Set-UiDirty; Update-UiLists; Show-UiGroup
+    })
+$ui.GroupName.Add_TextChanged({
+        $g = Get-UiGroup; $new = $ui.GroupName.Text.Trim(); if ($app.Filling -or -not $g -or $new -ceq $g.Name) { return }
+        if (-not $new -or @($app.Config.Groups | Where-Object { $_ -ne $g -and $_.Name -eq $new }).Count) { Set-UiStatus $(if ($new) { "There is already a group '$new'." } else { 'A group needs a name.' }) Error; return }
+        # Assignments refer to the name
+        foreach ($p in $app.Config.Profiles) { foreach ($s in 'Recipients', 'Contacts') { $p[$s] = @($p[$s] | ForEach-Object { if ($_ -eq $g.Name) { $new } else { $_ } }) } }
+        $g.Name = $new; Set-UiDirty; Update-UiLists
+    })
+$ui.GroupAll.Add_Click({ $g = Get-UiGroup; $g.All = [bool]$ui.GroupAll.IsChecked; $ui.GroupParts.Visibility = if ($g.All) { 'Collapsed' } else { 'Visible' }; Set-UiDirty; Update-UiLists; Update-UiGroupPeople })
+$ui.RuleAdd.Add_Click({ $g = Get-UiGroup; $g.Rules = @($g.Rules) + @([ordered]@{ Company = '' }); Set-UiDirty; Show-UiRules; Update-UiLists })
+foreach ($pair in @('GroupMembersOf', 'MembersOf'), @('GroupLists', 'AddressLists'), @('GroupExclude', 'Exclude')) {
+    $ui[$pair[0]].Tag = $pair[1]
+    $ui[$pair[0]].Add_TextChanged({ $g = Get-UiGroup; if (-not $app.Filling -and $g) { $g[$this.Tag] = @($this.Text -split '[\r\n;]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ }); Set-UiDirty; Update-UiLists; Update-UiGroupPeople } })
+}
+$ui.MemberSearch.AddHandler([Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [Windows.Controls.TextChangedEventHandler] {
+        if ($app.Filling -or $null -eq $app.Directory -or $ui.MemberSearch.SelectedItem) { return }
+        $t = $ui.MemberSearch.Text.Trim(); if ($t.Length -lt 2) { $ui.MemberSearch.IsDropDownOpen = $false; return }
+        $hits = @($app.Directory | Where-Object { "$($_.DisplayName)".Contains($t, 'OrdinalIgnoreCase') -or "$($_.PrimarySmtpAddress)".Contains($t, 'OrdinalIgnoreCase') } | Select-Object -First 15 | ForEach-Object { "$($_.DisplayName) <$($_.PrimarySmtpAddress)>" })
+        $app.Filling = $true; $ui.MemberSearch.ItemsSource = [string[]]$hits; $ui.MemberSearch.IsDropDownOpen = $hits.Count -gt 0 -and $ui.Window.IsVisible; $app.Filling = $false
+    })
+$ui.MemberSearch.Add_DropDownClosed({ if ("$($ui.MemberSearch.SelectedItem)" -match '<([^>]+)>$') { Add-UiMember $Matches[1] } })
+$ui.MemberSearch.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return') { if ("$($ui.MemberSearch.Text)" -match '<([^>]+)>$') { Add-UiMember $Matches[1] } else { Add-UiMember $ui.MemberSearch.Text } } })
+
+foreach ($k in 'Organization', 'TenantId', 'ClientId') { $ui[$k].Tag = $k; $ui[$k].Add_TextChanged({ if (-not $app.Filling) { $app.Config[$this.Tag] = $this.Text.Trim(); Set-UiDirty } }) }
+$comboText.AddValueChanged($ui.CertificateThumbprint, [EventHandler] { if (-not $app.Filling) { $app.Config.CertificateThumbprint = $ui.CertificateThumbprint.Text -replace '[^0-9A-Fa-f]'; Set-UiDirty; Update-UiCertHint } })
+$ui.Load.Add_Click({ Start-UiLoad }); $ui.Save.Add_Click({ $null = Save-Ui }); $ui.Preview.Add_Click({ Start-UiPreview }); $ui.Run.Add_Click({ Start-UiRun })
+$ui.Window.Add_Closing({
+        param($s, $e)
+        if ($app.Job -and $app.Job.Kind -eq 'Sync') { Set-UiStatus 'Please wait until the run has finished.' Error; $e.Cancel = $true; return }
+        if ($app.Dirty) { $a = Confirm-Ui 'Save your changes?' 'YesNoCancel'; if ($a -eq 'Cancel' -or ($a -eq 'Yes' -and -not (Save-Ui))) { $e.Cancel = $true } }
+    })
+#endregion
+
+Read-UiConfig
+$ui.GroupList.SelectedIndex = -1; Show-UiAll
+if ($app.Config.Groups.Count) { $ui.GroupList.SelectedIndex = 0 }
+if ($app.Config.Profiles.Count) { $ui.ProfileList.SelectedIndex = 0 }
+if (-not $app.Config.TenantId) { $ui.Tabs.SelectedItem = $ui.TabConnection; Set-UiStatus 'Start here: enter the connection and load the people.' }
+elseif (-not $app.Config.Groups.Count) { $ui.Tabs.SelectedItem = $ui.TabGroups }
+else { Set-UiStatus $ConfigPath }
+if (-not $NoShow) { $null = $ui.Window.ShowDialog() }

@@ -39,15 +39,24 @@ Step 'Jede Einstellung und jeder Parameter steht in der README' {
 }
 
 $pwsh = (Get-Process -Id $PID).Path
-Step 'Tests' {
-    $o = & $pwsh -NoProfile -File tests/Test-GalSync.ps1 2>&1
-    if ($LASTEXITCODE) { throw ($o | Select-Object -Last 15 | Out-String) }
-    Write-Host $o[-1]
+# Independent of each other, so they run at the same time
+$runs = @(
+    @{ Name = 'Tests'; Args = @('-File', 'tests/Test-GalSync.ps1') }
+    @{ Name = 'Gegenproben'; Args = @('-File', 'tests/Test-GalSync.ps1', '-Mutate') }
+    @{ Name = 'Fenster'; Args = @('-STA', '-File', 'tests/Test-GalUi.ps1') }
+    @{ Name = 'Gegenproben Fenster'; Args = @('-STA', '-File', 'tests/Test-GalUi.ps1', '-Mutate') }
+)
+$done = $runs | ForEach-Object -ThrottleLimit 4 -Parallel {
+    Set-Location $using:root; $a = $_.Args
+    $o = & $using:pwsh -NoProfile @a 2>&1
+    [pscustomobject]@{ Name = $_.Name; Code = $LASTEXITCODE; Text = ($o | Select-Object -Last 40 | Out-String); Last = "$($o[-1])" }
 }
-Step 'Gegenproben' {
-    $o = & $pwsh -NoProfile -File tests/Test-GalSync.ps1 -Mutate 2>&1
-    if ($LASTEXITCODE) { throw ($o | Out-String) }
-    Write-Host "  $($o[-1])"
+foreach ($r in $runs) {
+    Step $r.Name {
+        $d = @($done | Where-Object Name -EQ $r.Name)
+        if ($d.Count -ne 1 -or $d[0].Code) { throw $d.Text }
+        Write-Host "  $($d[0].Last.Trim())"
+    }
 }
 
 if ($errors.Count) { Remove-Item .vorab_ok -ErrorAction SilentlyContinue; Write-Host 'VORAB-PRÜFUNG ROT'; exit 1 }
