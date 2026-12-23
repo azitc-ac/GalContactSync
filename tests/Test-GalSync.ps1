@@ -113,7 +113,7 @@ function Invoke-GalGraph {
     if ($Method -eq 'GET') { return ConvertTo-Answer @{ value = @($script:contacts.Values | Where-Object { $_.folder -eq $folder } | ForEach-Object { $_.data }) } }
     if ($Method -eq 'DELETE') { $script:contacts.Remove($id); return }
     if ($Method -eq 'POST') {
-        if ($script:failPost -and $Body.displayName -eq $script:failPost) { throw 'Graph 400 test' }
+        if ($script:failPost -and $Body.displayName -in $script:failPost) { throw 'Graph 400 test' }
         $id = "k$((++$script:next))"; $script:contacts[$id] = @{ folder = $folder; data = @{ id = $id } }
     }
     foreach ($k in $Body.Keys) { $script:contacts[$id].data[$k] = $Body[$k] }
@@ -192,10 +192,10 @@ $prof.DeleteMissing = $false; $r = Sync @{} @{ Remove = $true }
 Check 'remove profile ignores DeleteMissing off' ($contacts.Count -eq 0)
 $prof.Remove('DeleteMissing')
 
-New-Store; $script:failPost = 'Person 2'; $r = Sync $src
-Check 'one failing contact does not stop the others' ($r.Status -eq 'ERROR' -and $r.Failed -eq 1 -and $contacts.Count -eq $src.Count - 1)
+New-Store; $script:failPost = 'Person 2', 'Person 3'; $r = Sync $src
+Check 'one failing contact does not stop the others' ($r.Status -eq 'ERROR' -and $r.Failed -eq 2 -and $contacts.Count -eq $src.Count - 2)
 $script:failPost = ''; $r = Sync $src
-Check 'next run completes without duplicates' ($r.Created -eq 1 -and $contacts.Count -eq $src.Count)
+Check 'next run completes without duplicates' ($r.Created -eq 2 -and $contacts.Count -eq $src.Count)
 
 New-Store; $prof.TargetFolder = @{ Below = 'Contacts'; Path = @() }; $null = Sync $small
 Check 'target: built-in Contacts folder' (@($contacts.Values | Where-Object folder -EQ 'contacts').Count -eq 3 -and $folders.Count -eq 1)
