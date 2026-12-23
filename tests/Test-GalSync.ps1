@@ -20,6 +20,9 @@ if ($Mutate) {
         , @('change by the user is overwritten', ' -or (Get-GalHash (ConvertFrom-GalContact $c $Fields)) -ne $want) {', ') {')
         , @('empty source deletes nothing', 'if (-not $Source.Count) { $plan.BlockReason = ''the source is empty'' }', 'if ($false) { }')
         , @('shrunken source deletes nothing', 'elseif ($plan.Delete.Count -gt $limit)', 'elseif ($false)')
+        , @('DeleteMissing off keeps the contact', 'elseif ($KeepMissing) { $plan.Obsolete++ }', '')
+        , @('remove profile ignores DeleteMissing off', '-eq $false -and -not $Remove)', '-eq $false)')
+        , @('DeleteMissing must be a boolean', 'if ($p.DeleteMissing -isnot [bool])', 'if ($false)')
         , @('unreadable recipient keeps its contact', 'elseif ($id -in $KeepIds) { $plan.Unchanged++ }', '')
         , @('duplicate is removed', 'if ($seen[$id]) { $plan.Duplicate.Add($c); continue }', '')
         , @('renamed folder is found again', 'if ($last) { $hit = $children |', 'if ($false) { $hit = $children |')
@@ -70,6 +73,8 @@ try {
     Check 'unknown field' ((Get-Error { Test-Config "$ok; Fields='displayName','fax'" }) -match "unknown field 'fax'")
     Check 'separate folder needs a path' ((Get-Error { Test-Config $ok.Replace("Below='Contacts';Path='X\Y'", "Below='Mailbox'") }) -match 'Path is required')
     Check 'built-in Contacts folder needs no path' ((Test-Config $ok.Replace("Path='X\Y'", "Path=''")).Profiles[0].TargetFolder.Path.Count -eq 0)
+    Check 'DeleteMissing is on by default' ((Test-Config $ok).Profiles[0].DeleteMissing -eq $true)
+    Check 'DeleteMissing must be a boolean' ((Get-Error { Test-Config "$ok; DeleteMissing='false'" }) -match 'DeleteMissing must be')
     Check 'ratio out of range' ((Get-Error { Test-Config $ok 'SafetyMinRatio=1.5;' }) -match 'SafetyMinRatio')
 } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
 $e = Read-GalConfig (Join-Path (Split-Path $PSScriptRoot) 'GalContactSync.config.example.psd1')
@@ -177,6 +182,15 @@ Check 'foreign folder is not deleted' ($folders.Contains('x1') -and $contacts.Co
 
 New-Store; $null = Sync $small; $r = Sync @{}
 Check 'empty source deletes nothing, also with few contacts' ($r.Status -eq 'BLOCKED' -and $contacts.Count -eq 3)
+
+New-Store; $null = Sync $src; $gone = @{}; foreach ($k in $src.Keys) { if ($k -ne 's1') { $gone[$k] = $src[$k] } }
+$prof.DeleteMissing = $false; $r = Sync $gone
+Check 'DeleteMissing off keeps the contact' ($r.Status -eq 'OK' -and $r.Obsolete -eq 1 -and $writes.Count -eq 0 -and (Find-Contact 'Person 1').Count -eq 1)
+$prof.DeleteMissing = $true; $r = Sync $gone
+Check 'DeleteMissing on again removes it' ($r.Deleted -eq 1 -and $r.Obsolete -eq 0 -and -not (Find-Contact 'Person 1').Count)
+$prof.DeleteMissing = $false; $r = Sync @{} @{ Remove = $true }
+Check 'remove profile ignores DeleteMissing off' ($contacts.Count -eq 0)
+$prof.Remove('DeleteMissing')
 
 New-Store; $script:failPost = 'Person 2'; $r = Sync $src
 Check 'one failing contact does not stop the others' ($r.Status -eq 'ERROR' -and $r.Failed -eq 1 -and $contacts.Count -eq $src.Count - 1)

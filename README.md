@@ -10,7 +10,10 @@ Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Onlin
 - Microsoft Graph liefert die Felder und schreibt die Kontakte.
 - Eigene Kontakte erkennt das Skript an versteckten Kennzeichen im Kontakt. Alles andere im Ordner fasst es nie an.
 - Die GAL gewinnt: Ändert oder löscht jemand einen übernommenen Kontakt, stellt der nächste Lauf ihn wieder her.
-- Sicherheitsbremse: Schrumpft die Quelle auffällig, wird nichts gelöscht.
+- Wer aus der Quelle verschwindet, verschwindet beim nächsten Lauf auch aus den Postfächern, z. B. nach dem Ausscheiden. Abschaltbar mit `DeleteMissing`.
+- Sicherheitsbremse: Schrumpft die Quelle auffällig, wird nichts gelöscht. Nach einem echten Personalabbau einmal mit `-AllowMassDelete` starten.
+
+Ein deaktiviertes Konto steht weiter in der GAL, solange es nicht ausgeblendet oder gelöscht ist. Erst dann löscht das Skript den Kontakt.
 
 ## Voraussetzungen
 
@@ -71,6 +74,7 @@ Je Profil:
 | `TargetMailboxes` | Zielpostfächer einzeln |
 | `TargetFolder` | Zielordner aus `Below` und `Path`, siehe unten |
 | `Fields` | `Standard` oder eine Liste: givenName, surname, displayName, mail, companyName, department, jobTitle, officeLocation, businessPhone, mobilePhone, street, postalCode, city, state, country |
+| `DeleteMissing` | Standard `$true`: Kontakte löschen, die nicht mehr in der Quelle stehen. `$false`: Sie bleiben und erscheinen im Protokoll als `Obsolete` |
 | `Category` | sichtbare Kategorie in Outlook, optional |
 
 Zielordner:

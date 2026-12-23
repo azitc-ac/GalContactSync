@@ -99,7 +99,7 @@ try {
         } | ForEach-Object {
             $results.Add($_)
             $_ | Export-Csv -LiteralPath $log -Append -Encoding utf8BOM
-            Write-Host ("  {0,-8} {1}: +{2} ~{3} -{4} ={5} {6}" -f $_.Status, $_.Mailbox, $_.Created, $_.Updated, $_.Deleted, $_.Unchanged, $_.Message)
+            Write-Host ("  {0,-8} {1}: +{2} ~{3} -{4} ={5} obsolete {6} {7}" -f $_.Status, $_.Mailbox, $_.Created, $_.Updated, $_.Deleted, $_.Unchanged, $_.Obsolete, $_.Message)
         }
     }
 } finally {

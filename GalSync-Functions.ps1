@@ -54,7 +54,7 @@ function Read-GalConfig {
     $names = @{}
     foreach ($p in $c.Profiles) {
         $where = "Profile '$($p.Name)'"
-        Assert-GalKeys $p @('Name', 'Source', 'Types', 'Exclude', 'TargetGroup', 'TargetMailboxes', 'TargetFolder', 'Fields', 'Category') @('Name', 'Source', 'TargetFolder') $where
+        Assert-GalKeys $p @('Name', 'Source', 'Types', 'Exclude', 'TargetGroup', 'TargetMailboxes', 'TargetFolder', 'Fields', 'Category', 'DeleteMissing') @('Name', 'Source', 'TargetFolder') $where
         if ($names[$p.Name]) { throw "$where exists twice." }
         $names[$p.Name] = $true
 
@@ -67,6 +67,9 @@ function Read-GalConfig {
         if ($p.TargetFolder.Below -notin 'Contacts', 'Mailbox') { throw "$where, TargetFolder: Below must be 'Contacts' or 'Mailbox'." }
         $p.TargetFolder.Path = @("$($p.TargetFolder.Path)".Split('\') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         if ($p.TargetFolder.Below -eq 'Mailbox' -and -not $p.TargetFolder.Path.Count) { throw "$where, TargetFolder: Path is required when Below is 'Mailbox'." }
+
+        if (-not $p.ContainsKey('DeleteMissing')) { $p.DeleteMissing = $true }
+        if ($p.DeleteMissing -isnot [bool]) { throw "${where}: DeleteMissing must be `$true or `$false." }
 
         if (-not $p.Types) { $p.Types = @('UserMailbox', 'MailUser', 'MailContact') }
         $p.Types = @($p.Types)
@@ -153,15 +156,16 @@ function Compare-GalContacts {
       Source:   hashtable source id -> record
       Existing: contacts of the target folder with their markers
       KeepIds:  source ids that exist but could not be read completely; their contacts stay as they are
+      KeepMissing: contacts that are no longer in the source are only counted (Obsolete), not deleted
       A contact without the marker of THIS profile is never touched.
     #>
     param([Parameter(Mandatory)][hashtable]$Source, [object[]]$Existing = @(), [string[]]$KeepIds = @(),
           [Parameter(Mandatory)][string]$ProfileName, [Parameter(Mandatory)][string[]]$Fields,
-          [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete)
+          [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete, [switch]$KeepMissing)
     $plan = [pscustomobject]@{
         Create = [Collections.Generic.List[object]]::new(); Update = [Collections.Generic.List[object]]::new()
         Delete = [Collections.Generic.List[object]]::new(); Duplicate = [Collections.Generic.List[object]]::new()
-        Unchanged = 0; Foreign = 0; Blocked = $false; BlockReason = ''
+        Unchanged = 0; Obsolete = 0; Foreign = 0; Blocked = $false; BlockReason = ''
     }
     $seen = @{}
     foreach ($c in @($Existing | Where-Object { $_ })) {
@@ -177,6 +181,7 @@ function Compare-GalContacts {
             } else { $plan.Unchanged++ }
         }
         elseif ($id -in $KeepIds) { $plan.Unchanged++ }
+        elseif ($KeepMissing) { $plan.Obsolete++ }
         else { $plan.Delete.Add($c) }
     }
     foreach ($id in $Source.Keys) { if (-not $seen[$id]) { $plan.Create.Add([pscustomobject]@{ SourceId = $id; Record = $Source[$id] }) } }
@@ -186,7 +191,7 @@ function Compare-GalContacts {
         $limit = [Math]::Max($FreeDeletes, [Math]::Floor($seen.Count * (1 - $MinRatio) + 1e-9))
         if (-not $Source.Count) { $plan.BlockReason = 'the source is empty' }
         elseif ($plan.Delete.Count -gt $limit) { $plan.BlockReason = "$($plan.Delete.Count) of $($seen.Count) contacts would be deleted, limit is $limit" }
-        if ($plan.BlockReason) { $plan.Blocked = $true; $plan.Delete.Clear() }
+        if ($plan.BlockReason) { $plan.Blocked = $true; $plan.Obsolete = $plan.Delete.Count; $plan.Delete.Clear() }
     }
     return $plan
 }
@@ -298,7 +303,7 @@ function Sync-GalMailbox {
     #>
     param([Parameter(Mandatory)][string]$Mailbox, [Parameter(Mandatory)][hashtable]$ProfileConfig, [Parameter(Mandatory)][hashtable]$Source,
           [string[]]$KeepIds = @(), [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete, [switch]$Preview, [switch]$Remove)
-    $res = [pscustomobject]@{ Mailbox = $Mailbox; Profile = $ProfileConfig.Name; Created = 0; Updated = 0; Deleted = 0; Unchanged = 0; Foreign = 0; Failed = 0; Status = 'OK'; Message = '' }
+    $res = [pscustomobject]@{ Mailbox = $Mailbox; Profile = $ProfileConfig.Name; Created = 0; Updated = 0; Deleted = 0; Unchanged = 0; Obsolete = 0; Foreign = 0; Failed = 0; Status = 'OK'; Message = '' }
     $errors = [Collections.Generic.List[string]]::new()
     try {
         if ($Remove) { $Source = @{}; $KeepIds = @(); $AllowMassDelete = $true }
@@ -306,8 +311,8 @@ function Sync-GalMailbox {
         $folder = Resolve-GalFolder $Mailbox $ProfileConfig.TargetFolder $ProfileConfig.Name -Preview:($Preview -or $Remove)
         $existing = if ($folder.Id) { Get-GalFolderContacts $folder } else { @() }
         $plan = Compare-GalContacts -Source $Source -Existing $existing -KeepIds $KeepIds -ProfileName $ProfileConfig.Name -Fields $ProfileConfig.Fields `
-            -MinRatio $MinRatio -FreeDeletes $FreeDeletes -AllowMassDelete:$AllowMassDelete
-        $res.Unchanged = $plan.Unchanged; $res.Foreign = $plan.Foreign
+            -MinRatio $MinRatio -FreeDeletes $FreeDeletes -AllowMassDelete:$AllowMassDelete -KeepMissing:($ProfileConfig.DeleteMissing -eq $false -and -not $Remove)
+        $res.Unchanged = $plan.Unchanged; $res.Obsolete = $plan.Obsolete; $res.Foreign = $plan.Foreign
         if ($Preview) {
             $res.Created = $plan.Create.Count; $res.Updated = $plan.Update.Count; $res.Deleted = $plan.Delete.Count + $plan.Duplicate.Count
         } else {

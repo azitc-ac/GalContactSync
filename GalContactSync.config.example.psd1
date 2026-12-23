@@ -19,6 +19,7 @@
             # Path may have several levels: 'Company\Germany'
             TargetFolder = @{ Below = 'Contacts'; Path = 'Company' }
 
+            DeleteMissing = $true                                    # $false: contacts that left the source stay in the mailbox
             Fields       = 'Standard'                                # or a list: 'displayName', 'mail', 'mobilePhone'
             Category     = 'GAL'                                     # optional, visible in Outlook
         }
