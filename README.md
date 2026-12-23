@@ -2,7 +2,7 @@
 
 Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Online-Postfächer und hält sie aktuell. So stehen die Kolleginnen und Kollegen auch im Handy.
 
-**Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern, Fotos, 5.000 Kontakte in einem Postfach und die Begrenzung auf die Zielgruppe. Noch nicht ausprobiert: „Register app“ und die geplante Aufgabe gegen einen echten Tenant, viele große Postfächer gleichzeitig.
+**Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern, Fotos, 5.000 Kontakte in einem Postfach und die Begrenzung auf die Zielgruppe. Ebenso „Register app“ und ein Lauf mit der so angelegten App. Noch nicht ausprobiert: die geplante Aufgabe und viele große Postfächer gleichzeitig.
 
 ![Zuweisung im Fenster](docs/bilder/zuweisung.png)
 

@@ -46,7 +46,7 @@ Im Entra Admin Center:
 3. **API-Berechtigungen > Microsoft Graph > Anwendungsberechtigungen**: `User.Read.All`, `OrgContact.Read.All`, `GroupMember.Read.All`.
 4. **API-Berechtigungen > Von meiner Organisation verwendete APIs > Office 365 Exchange Online > Anwendungsberechtigungen**: `Exchange.ManageAsApp`.
 5. **Administratorzustimmung erteilen**.
-6. **Rollen und Administratoren**: der App eine Rolle geben, mit der sie Empfänger lesen darf. Laut [Microsoft](https://learn.microsoft.com/powershell/exchange/app-only-auth-powershell-v2) genügt dafür `Global Reader`. Mit dieser Rolle ist das Skript nicht eigens geprüft.
+6. **Rollen und Administratoren**: der App eine Rolle geben, mit der sie Empfänger lesen darf. Laut [Microsoft](https://learn.microsoft.com/powershell/exchange/app-only-auth-powershell-v2) genügt dafür `Global Reader`, im Test-Tenant geprüft.
 
 Notiere Mandanten-ID, Anwendungs-ID (Client) und den Fingerabdruck des Zertifikats.
 
