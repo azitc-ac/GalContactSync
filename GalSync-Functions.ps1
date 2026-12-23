@@ -234,10 +234,10 @@ function Get-GalToken {
 
 function Invoke-GalGraph {
     <#
-      One Graph request. Repeats 429 and 5xx, honouring Retry-After. $script:GalContext holds the
+      One Graph request. Repeats 429, 5xx and network errors, honouring Retry-After. $script:GalContext holds the
       connection data and the counter of throttled requests.
       Binary returns the raw bytes (photos). A byte array as body is sent as JPEG.
-      POST is not repeated after a 5xx: the contact may have been created although the answer was lost.
+      POST is not repeated after a 5xx or a network error: the contact may have been created although the answer was lost.
       The next run finds it by its marker.
     #>
     param([Parameter(Mandatory)][string]$Method, [Parameter(Mandatory)][string]$Path, $Body, [int]$MaxTries = 6, [switch]$Binary)
@@ -248,12 +248,17 @@ function Invoke-GalGraph {
         $p = @{ Method = $Method; Uri = $uri; Headers = @{ Authorization = "Bearer $($ctx.Token.Value)" }; SkipHttpErrorCheck = $true; StatusCodeVariable = 'status'; ResponseHeadersVariable = 'headers' }
         if ($Body -is [byte[]]) { $p.Body = $Body; $p.ContentType = 'image/jpeg' }
         elseif ($null -ne $Body) { $p.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 8 -Compress)); $p.ContentType = 'application/json; charset=utf-8' }
+        try {
         if ($Binary) {
             $p.Remove('StatusCodeVariable'); $p.Remove('ResponseHeadersVariable')
             $w = Invoke-WebRequest @p; $status = [int]$w.StatusCode; $headers = $w.Headers
             if ($status -lt 400) { return , [byte[]]$w.Content }
             $r = $null
         } else { $r = Invoke-RestMethod @p }
+        } catch [Net.Http.HttpRequestException] {
+            if ($Method -eq 'POST' -or $try -ge $MaxTries) { throw }
+            Start-Sleep -Seconds ([Math]::Min(60, [Math]::Pow(2, $try))); continue
+        }
         if ($status -lt 400) { return $r }
         $again = $status -eq 429 -or ($status -ge 500 -and $Method -ne 'POST')
         if (-not $again -or $try -ge $MaxTries) {

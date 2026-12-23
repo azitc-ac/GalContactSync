@@ -2,7 +2,7 @@
 
 Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Online-Postfächer und hält sie aktuell. So stehen die Kolleginnen und Kollegen auch im Handy.
 
-**Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern und die Begrenzung auf die Zielgruppe. Es fehlen Fotos, die Einrichtung als geplante Aufgabe und ein Lauf mit mehreren Tausend Kontakten.
+**Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern, Fotos, 5.000 Kontakte in einem Postfach und die Begrenzung auf die Zielgruppe. Noch nicht ausprobiert: die Einrichtung als geplante Aufgabe und viele große Postfächer gleichzeitig.
 
 ## So arbeitet es
 
@@ -101,7 +101,7 @@ Zielordner:
 
 ## Laufzeit
 
-Gemessen mit 250 Kontakten in einem Postfach: rund 0,1 Sekunden je neuem Kontakt, unter 1 Sekunde ohne Änderungen. Hochgerechnet dauern 5.000 Kontakte beim ersten Mal rund 10 Minuten je Postfach, bei 8 Postfächern gleichzeitig.
+Gemessen mit 5.000 Kontakten in einem Postfach: knapp 10 Minuten beim ersten Mal, 4 Sekunden ohne Änderungen, keine Drosselung. Mehrere Postfächer laufen gleichzeitig (`MaxParallelMailboxes`).
 
 ## Prüfen
 

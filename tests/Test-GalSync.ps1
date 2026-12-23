@@ -24,6 +24,8 @@ if ($Mutate) {
         , @('remove profile ignores DeleteMissing off', '-eq $false -and -not $Remove)', '-eq $false)')
         , @('DeleteMissing must be a boolean', 'if ($p.DeleteMissing -isnot [bool])', 'if ($false)')
         , @('nothing goes to Deleted Items', 'Invoke-GalGraph POST "$url/$($c.id)/permanentDelete"', 'Invoke-GalGraph DELETE "$url/$($c.id)"')
+        , @('network error: POST is not repeated', 'if ($Method -eq ''POST'' -or $try -ge $MaxTries) { throw }', 'if ($try -ge $MaxTries) { throw }')
+        , @('network error: GET is repeated', 'if ($Method -eq ''POST'' -or $try -ge $MaxTries) { throw }', 'throw')
         , @('address list: only members', '$list -in @($_.AddressListMembership | ForEach-Object { "$_" })', '$true')
         , @('address list: unknown name stops', 'if (-not $members.Count) { throw', 'if ($false) { throw')
         , @('tenant-wide write permission stops', 'if (''Contacts.ReadWrite'' -in @($claims.roles))', 'if ($false)')
@@ -247,6 +249,7 @@ function Start-Sleep { param($Seconds) $script:slept += $Seconds }
 function Invoke-RestMethod {
     param($Method, $Uri, $Headers, [switch]$SkipHttpErrorCheck, $StatusCodeVariable, $ResponseHeadersVariable, $Body, $ContentType)
     $script:calls++; $st = $script:answers[[Math]::Min($script:calls, $script:answers.Count) - 1]
+    if ($st -eq 0) { throw [Net.Http.HttpRequestException]::new('network') }
     Set-Variable -Scope 1 -Name $StatusCodeVariable -Value $st
     Set-Variable -Scope 1 -Name $ResponseHeadersVariable -Value $(if ($st -eq 429) { @{ 'Retry-After' = @('7') } } else { @{} })
     [pscustomobject]@{ status = $st; error = [pscustomobject]@{ code = 'E'; message = 'M' } }
@@ -256,6 +259,10 @@ $err = Request GET @(429, 429, 200)
 Check 'throttling: request is repeated' (-not $err -and $calls -eq 3 -and $slept -eq 14 -and $GalContext.Throttled -eq 2)
 $err = Request POST @(503, 200)
 Check 'POST is not repeated after 503' ($err -match '503' -and $calls -eq 1)
+$err = Request GET @(0, 200)
+Check 'network error: GET is repeated' (-not $err -and $calls -eq 2)
+$err = Request POST @(0, 200)
+Check 'network error: POST is not repeated' ($err -match 'network' -and $calls -eq 1)
 $err = Request GET @(403)
 Check 'missing permission is reported at once' ($err -match 'Graph 403 E: M' -and $calls -eq 1)
 
