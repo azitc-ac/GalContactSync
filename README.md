@@ -2,7 +2,7 @@
 
 Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Online-Postfächer und hält sie aktuell. So stehen die Kolleginnen und Kollegen auch im Handy.
 
-**Stand:** in Entwicklung, bisher nur gegen Attrappen getestet, noch nicht gegen einen Tenant.
+**Stand:** in Entwicklung. Am 23.12.2026 in einem Test-Tenant geprüft: Anlegen, Ändern, Löschen, Sicherheitsbremse, Neustart nach Abbruch, alle drei Arten von Zielordnern und die Begrenzung auf die Zielgruppe. Es fehlen Fotos, die Einrichtung als geplante Aufgabe und ein Lauf mit mehreren Tausend Kontakten.
 
 ## So arbeitet es
 
@@ -43,7 +43,7 @@ Copy-Item GalContactSync.config.example.psd1 GalContactSync.config.psd1   # dann
 | `-ConfigPath` | andere Konfigurationsdatei |
 | `-ProfileName` | nur diese Profile |
 | `-Mailbox` | nur diese Zielpostfächer |
-| `-RemoveProfile` | Kontakte des Profils aus den Zielpostfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist |
+| `-RemoveProfile` | Kontakte des Profils aus den Zielpostfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist. Übergeordnete Ordner aus `Path` bleiben |
 | `-AllowMassDelete` | Sicherheitsbremse für diesen Lauf aufheben |
 | `-WhatIf` | Vorschau je Postfach |
 
@@ -86,6 +86,10 @@ Zielordner:
 | `Mailbox` | `Firma` | eigener Kontaktordner neben Kontakte |
 
 `Path` darf mehrere Ebenen haben, z. B. `Firma\Deutschland`.
+
+## Laufzeit
+
+Gemessen mit 250 Kontakten in einem Postfach: rund 0,1 Sekunden je neuem Kontakt, unter 1 Sekunde ohne Änderungen. Hochgerechnet dauern 5.000 Kontakte beim ersten Mal rund 10 Minuten je Postfach, bei 8 Postfächern gleichzeitig.
 
 ## Prüfen
 
