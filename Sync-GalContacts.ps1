@@ -51,6 +51,15 @@ $log = Join-Path $config.LogPath ("GalContactSync_{0:yyyyMMdd_HHmmss}.csv" -f (G
 $context = @{ TenantId = $config.TenantId; ClientId = $config.ClientId; Thumbprint = $config.CertificateThumbprint }
 $script:GalContext = @{ TenantId = $config.TenantId; ClientId = $config.ClientId; Thumbprint = $config.CertificateThumbprint; Token = $null; Throttled = 0 }
 
+# Two runs at the same time would create every new contact twice.
+$key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes((Resolve-Path -LiteralPath $ConfigPath).ProviderPath.ToLowerInvariant()))).Substring(0, 16)
+$lock = [Threading.Mutex]::new($false, "Global\GalContactSync-$key")
+$free = try { $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $true }
+if (-not $free) { throw 'Another run with this configuration is still active.' }
+
+$script:GalContext.Token = Get-GalToken $config.TenantId $config.ClientId $config.CertificateThumbprint
+Assert-GalPermission $script:GalContext.Token.Value
+
 $results = [Collections.Generic.List[object]]::new()
 $connected = $false
 try {
@@ -85,9 +94,26 @@ try {
         Write-Host "Profile '$($p.Name)': $($source.Records.Count) entries, $($targets.Count) mailboxes$(if ($WhatIf) { ', preview' })"
         if ($source.KeepIds.Count) { Write-Warning "$($source.KeepIds.Count) recipients are not readable in Graph; their contacts stay unchanged." }
 
+        $photos = $null
+        if ($p.Photos -and -not $RemoveProfile) {
+            Write-Host '  Reading photos ...'
+            $photos = @{}
+            $ids = @($source.Records.Keys | Where-Object { $users.ContainsKey($_) })
+            $size = [Math]::Max(1, [Math]::Ceiling($ids.Count / 8))
+            $blocks = for ($i = 0; $i -lt $ids.Count; $i += $size) { , @($ids[$i..([Math]::Min($i + $size, $ids.Count) - 1)]) }
+            $parts = $blocks | ForEach-Object -ThrottleLimit 8 -Parallel {
+                . $using:functions
+                $c = $using:context
+                $script:GalContext = @{ TenantId = $c.TenantId; ClientId = $c.ClientId; Thumbprint = $c.Thumbprint; Token = $null; Throttled = 0 }
+                Get-GalPhotos $_
+            }
+            foreach ($h in $parts) { foreach ($k in $h.Keys) { $photos[$k] = $h[$k] } }
+            if ($photos.Count -lt $ids.Count) { Write-Warning "$($ids.Count - $photos.Count) photos could not be read; existing ones stay." }
+        }
+
         $options = @{
             ProfileConfig = $p; Source = $source.Records; KeepIds = $source.KeepIds; MinRatio = $config.SafetyMinRatio; FreeDeletes = $config.SafetyFreeDeletes
-            AllowMassDelete = [bool]$AllowMassDelete; Preview = [bool]$WhatIf; Remove = [bool]$RemoveProfile
+            AllowMassDelete = [bool]$AllowMassDelete; Preview = [bool]$WhatIf; Remove = [bool]$RemoveProfile; Photos = $photos
         }
         $targets | ForEach-Object -ThrottleLimit $config.MaxParallelMailboxes -Parallel {
             . $using:functions
@@ -99,11 +125,12 @@ try {
         } | ForEach-Object {
             $results.Add($_)
             $_ | Export-Csv -LiteralPath $log -Append -Encoding utf8BOM
-            Write-Host ("  {0,-8} {1}: +{2} ~{3} -{4} ={5} obsolete {6} {7}" -f $_.Status, $_.Mailbox, $_.Created, $_.Updated, $_.Deleted, $_.Unchanged, $_.Obsolete, $_.Message)
+            Write-Host ("  {0,-8} {1}: +{2} ~{3} -{4} ={5} obsolete {6} photos {7} {8}" -f $_.Status, $_.Mailbox, $_.Created, $_.Updated, $_.Deleted, $_.Unchanged, $_.Obsolete, $_.Photos, $_.Message)
         }
     }
 } finally {
     if ($connected) { Disconnect-ExchangeOnline -Confirm:$false }
+    $lock.ReleaseMutex(); $lock.Dispose()
 }
 Write-Host "Log: $log"
 if (@($results | Where-Object Status -EQ 'ERROR').Count) { exit 1 }

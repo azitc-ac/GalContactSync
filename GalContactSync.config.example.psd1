@@ -21,6 +21,7 @@
 
             DeleteMissing = $true                                    # $false: contacts that left the source stay in the mailbox
             Fields       = 'Standard'                                # or a list: 'displayName', 'mail', 'mobilePhone'
+            Photos       = $false                                    # $true: also copy the profile photos of users
             Category     = 'GAL'                                     # optional, visible in Outlook
         }
     )

@@ -7,6 +7,7 @@ $script:GalProp = [ordered]@{
     SourceId = "String $GalNs Name GalSyncSourceId"
     Hash     = "String $GalNs Name GalSyncHash"
     Profile  = "String $GalNs Name GalSyncProfile"
+    Photo    = "String $GalNs Name GalSyncPhoto"
 }
 
 # Config field -> where it comes from and which contact property it fills.
@@ -54,7 +55,7 @@ function Read-GalConfig {
     $names = @{}
     foreach ($p in $c.Profiles) {
         $where = "Profile '$($p.Name)'"
-        Assert-GalKeys $p @('Name', 'Source', 'Types', 'Exclude', 'TargetGroup', 'TargetMailboxes', 'TargetFolder', 'Fields', 'Category', 'DeleteMissing') @('Name', 'Source', 'TargetFolder') $where
+        Assert-GalKeys $p @('Name', 'Source', 'Types', 'Exclude', 'TargetGroup', 'TargetMailboxes', 'TargetFolder', 'Fields', 'Category', 'DeleteMissing', 'Photos') @('Name', 'Source', 'TargetFolder') $where
         if ($names[$p.Name]) { throw "$where exists twice." }
         $names[$p.Name] = $true
 
@@ -70,6 +71,8 @@ function Read-GalConfig {
 
         if (-not $p.ContainsKey('DeleteMissing')) { $p.DeleteMissing = $true }
         if ($p.DeleteMissing -isnot [bool]) { throw "${where}: DeleteMissing must be `$true or `$false." }
+        if (-not $p.ContainsKey('Photos')) { $p.Photos = $false }
+        if ($p.Photos -isnot [bool]) { throw "${where}: Photos must be `$true or `$false." }
 
         if (-not $p.Types) { $p.Types = @('UserMailbox', 'MailUser', 'MailContact') }
         $p.Types = @($p.Types)
@@ -157,14 +160,17 @@ function Compare-GalContacts {
       Existing: contacts of the target folder with their markers
       KeepIds:  source ids that exist but could not be read completely; their contacts stay as they are
       KeepMissing: contacts that are no longer in the source are only counted (Obsolete), not deleted
+      Photos: source id -> photo (Hash, Bytes); Hash is '' if the person has none. An id that is missing could not be read and
+              keeps its photo. $null = photos are switched off.
       A contact without the marker of THIS profile is never touched.
     #>
     param([Parameter(Mandatory)][hashtable]$Source, [object[]]$Existing = @(), [string[]]$KeepIds = @(),
           [Parameter(Mandatory)][string]$ProfileName, [Parameter(Mandatory)][string[]]$Fields,
-          [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete, [switch]$KeepMissing)
+          [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete, [switch]$KeepMissing, [hashtable]$Photos)
     $plan = [pscustomobject]@{
         Create = [Collections.Generic.List[object]]::new(); Update = [Collections.Generic.List[object]]::new()
         Delete = [Collections.Generic.List[object]]::new(); Duplicate = [Collections.Generic.List[object]]::new()
+        Photo = [Collections.Generic.List[object]]::new()
         Unchanged = 0; Obsolete = 0; Foreign = 0; Blocked = $false; BlockReason = ''
     }
     $seen = @{}
@@ -174,6 +180,14 @@ function Compare-GalContacts {
         if ($seen[$id]) { $plan.Duplicate.Add($c); continue }
         $seen[$id] = $true
         if ($Source.ContainsKey($id)) {
+            if ($Photos -and $Photos.ContainsKey($id)) {
+                $has = "$(Get-GalMarker $c 'Photo')"; $new = $Photos[$id].Hash
+                if ($has -and -not $new) {
+                    # Graph cannot delete the photo of a contact, so the contact is created again without it.
+                    $plan.Duplicate.Add($c); $plan.Create.Add([pscustomobject]@{ SourceId = $id; Record = $Source[$id] }); continue
+                }
+                if ($new -and $has -ne $new) { $plan.Photo.Add([pscustomobject]@{ Id = $c.id; SourceId = $id }) }
+            }
             $want = Get-GalHash $Source[$id]
             # Second comparison: the user may have edited the contact while the stored hash stayed the same.
             if ((Get-GalMarker $c 'Hash') -ne $want -or (Get-GalHash (ConvertFrom-GalContact $c $Fields)) -ne $want) {
@@ -222,17 +236,24 @@ function Invoke-GalGraph {
     <#
       One Graph request. Repeats 429 and 5xx, honouring Retry-After. $script:GalContext holds the
       connection data and the counter of throttled requests.
+      Binary returns the raw bytes (photos). A byte array as body is sent as JPEG.
       POST is not repeated after a 5xx: the contact may have been created although the answer was lost.
       The next run finds it by its marker.
     #>
-    param([Parameter(Mandatory)][string]$Method, [Parameter(Mandatory)][string]$Path, $Body, [int]$MaxTries = 6)
+    param([Parameter(Mandatory)][string]$Method, [Parameter(Mandatory)][string]$Path, $Body, [int]$MaxTries = 6, [switch]$Binary)
     $ctx = $script:GalContext
     $uri = if ($Path -like 'https://*') { $Path } else { "https://graph.microsoft.com/v1.0$Path" }
     for ($try = 1; ; $try++) {
         if (-not $ctx.Token -or $ctx.Token.Expires -lt (Get-Date).AddMinutes(5)) { $ctx.Token = Get-GalToken $ctx.TenantId $ctx.ClientId $ctx.Thumbprint }
         $p = @{ Method = $Method; Uri = $uri; Headers = @{ Authorization = "Bearer $($ctx.Token.Value)" }; SkipHttpErrorCheck = $true; StatusCodeVariable = 'status'; ResponseHeadersVariable = 'headers' }
-        if ($null -ne $Body) { $p.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 8 -Compress)); $p.ContentType = 'application/json; charset=utf-8' }
-        $r = Invoke-RestMethod @p
+        if ($Body -is [byte[]]) { $p.Body = $Body; $p.ContentType = 'image/jpeg' }
+        elseif ($null -ne $Body) { $p.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 8 -Compress)); $p.ContentType = 'application/json; charset=utf-8' }
+        if ($Binary) {
+            $p.Remove('StatusCodeVariable'); $p.Remove('ResponseHeadersVariable')
+            $w = Invoke-WebRequest @p; $status = [int]$w.StatusCode; $headers = $w.Headers
+            if ($status -lt 400) { return , [byte[]]$w.Content }
+            $r = $null
+        } else { $r = Invoke-RestMethod @p }
         if ($status -lt 400) { return $r }
         $again = $status -eq 429 -or ($status -ge 500 -and $Method -ne 'POST')
         if (-not $again -or $try -ge $MaxTries) {
@@ -244,6 +265,40 @@ function Invoke-GalGraph {
         $wait = [Math]::Min(60, [Math]::Pow(2, $try))
         if ($headers['Retry-After']) { $wait = [int]"$($headers['Retry-After'])" }
         Start-Sleep -Seconds $wait
+    }
+}
+
+function Assert-GalPermission {
+    <# Contacts.ReadWrite granted in Entra applies to every mailbox and overrides the limit to the target group. #>
+    param([Parameter(Mandatory)][string]$Token)
+    $part = $Token.Split('.')[1].Replace('-', '+').Replace('_', '/')
+    $claims = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($part.PadRight([Math]::Ceiling($part.Length / 4) * 4, '='))) | ConvertFrom-Json
+    if ('Contacts.ReadWrite' -in @($claims.roles)) {
+        throw 'The app has Contacts.ReadWrite in Entra and could write to ALL mailboxes. Remove that permission in Entra and grant it only for the target group (see README).'
+    }
+}
+
+function Get-GalPhotos {
+    # Source ids -> photo. 404 = no photo. Any other error: the id stays out, so the existing photo is kept.
+    param([string[]]$Ids)
+    $h = @{}
+    foreach ($id in $Ids) {
+        try {
+            $b = Invoke-GalGraph GET "/users/$id/photos/240x240/`$value" -Binary
+            $h[$id] = [pscustomobject]@{ Hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$b)); Bytes = [byte[]]$b }
+        } catch { if ($_.Exception.Data['Status'] -eq 404) { $h[$id] = [pscustomobject]@{ Hash = ''; Bytes = $null } } }
+    }
+    return $h
+}
+
+function Get-GalWeakWriters([string]$Path) {
+    # Well-known groups of ordinary users that may change a file or folder
+    $weak = 'S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-4'
+    $write = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+    foreach ($r in (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -in $weak -and ($r.FileSystemRights -band $write)) {
+            try { $r.IdentityReference.Translate([Security.Principal.NTAccount]).Value } catch { $r.IdentityReference.Value }
+        }
     }
 }
 
@@ -293,7 +348,7 @@ function Resolve-GalFolder {
 function Get-GalFolderContacts {
     param([Parameter(Mandatory)]$Folder)
     $select = 'id,givenName,surname,displayName,emailAddresses,companyName,department,jobTitle,officeLocation,businessPhones,mobilePhone,businessAddress'
-    @(Get-GalPages "$($Folder.Base)/$($Folder.Id)/contacts?`$top=500&`$select=$select&`$expand=$(Get-GalExpand 'SourceId', 'Hash', 'Profile')")
+    @(Get-GalPages "$($Folder.Base)/$($Folder.Id)/contacts?`$top=500&`$select=$select&`$expand=$(Get-GalExpand 'SourceId', 'Hash', 'Profile', 'Photo')")
 }
 
 function Sync-GalMailbox {
@@ -302,8 +357,8 @@ function Sync-GalMailbox {
       -Remove empties the profile: same path with an empty source, then the folder goes if it is ours and empty.
     #>
     param([Parameter(Mandatory)][string]$Mailbox, [Parameter(Mandatory)][hashtable]$ProfileConfig, [Parameter(Mandatory)][hashtable]$Source,
-          [string[]]$KeepIds = @(), [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete, [switch]$Preview, [switch]$Remove)
-    $res = [pscustomobject]@{ Mailbox = $Mailbox; Profile = $ProfileConfig.Name; Created = 0; Updated = 0; Deleted = 0; Unchanged = 0; Obsolete = 0; Foreign = 0; Failed = 0; Status = 'OK'; Message = '' }
+          [string[]]$KeepIds = @(), [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete, [switch]$Preview, [switch]$Remove, [hashtable]$Photos)
+    $res = [pscustomobject]@{ Mailbox = $Mailbox; Profile = $ProfileConfig.Name; Created = 0; Updated = 0; Deleted = 0; Photos = 0; Unchanged = 0; Obsolete = 0; Foreign = 0; Failed = 0; Status = 'OK'; Message = '' }
     $errors = [Collections.Generic.List[string]]::new()
     try {
         if ($Remove) { $Source = @{}; $KeepIds = @(); $AllowMassDelete = $true }
@@ -311,27 +366,40 @@ function Sync-GalMailbox {
         $folder = Resolve-GalFolder $Mailbox $ProfileConfig.TargetFolder $ProfileConfig.Name -Preview:($Preview -or $Remove)
         $existing = if ($folder.Id) { Get-GalFolderContacts $folder } else { @() }
         $plan = Compare-GalContacts -Source $Source -Existing $existing -KeepIds $KeepIds -ProfileName $ProfileConfig.Name -Fields $ProfileConfig.Fields `
-            -MinRatio $MinRatio -FreeDeletes $FreeDeletes -AllowMassDelete:$AllowMassDelete -KeepMissing:($ProfileConfig.DeleteMissing -eq $false -and -not $Remove)
+            -MinRatio $MinRatio -FreeDeletes $FreeDeletes -AllowMassDelete:$AllowMassDelete -KeepMissing:($ProfileConfig.DeleteMissing -eq $false -and -not $Remove) -Photos $Photos
         $res.Unchanged = $plan.Unchanged; $res.Obsolete = $plan.Obsolete; $res.Foreign = $plan.Foreign
         if ($Preview) {
             $res.Created = $plan.Create.Count; $res.Updated = $plan.Update.Count; $res.Deleted = $plan.Delete.Count + $plan.Duplicate.Count
+            $res.Photos = $plan.Photo.Count + @($plan.Create | Where-Object { $Photos -and $Photos[$_.SourceId].Hash }).Count
         } else {
             $url = "$($folder.Base)/$($folder.Id)/contacts"
             foreach ($c in $plan.Create) {
-                try { $null = Invoke-GalGraph POST $url (ConvertTo-GalBody $c.Record $c.SourceId $ProfileConfig.Name $ProfileConfig.Category); $res.Created++ }
+                try {
+                    $new = Invoke-GalGraph POST $url (ConvertTo-GalBody $c.Record $c.SourceId $ProfileConfig.Name $ProfileConfig.Category); $res.Created++
+                    if ($Photos -and $Photos[$c.SourceId].Hash) { $plan.Photo.Add([pscustomobject]@{ Id = $new.id; SourceId = $c.SourceId }) }
+                }
                 catch { $res.Failed++; $errors.Add($_.Exception.Message) }
             }
             foreach ($c in $plan.Update) {
                 try { $null = Invoke-GalGraph PATCH "$url/$($c.Id)" (ConvertTo-GalBody $c.Record $c.SourceId $ProfileConfig.Name $ProfileConfig.Category); $res.Updated++ }
                 catch { $res.Failed++; $errors.Add($_.Exception.Message) }
             }
+            foreach ($c in $plan.Photo) {
+                # The marker follows the photo: after an abort in between the next run simply uploads it again.
+                try {
+                    $null = Invoke-GalGraph PUT "$url/$($c.Id)/photo/`$value" ([byte[]]$Photos[$c.SourceId].Bytes)
+                    $null = Invoke-GalGraph PATCH "$url/$($c.Id)" @{ singleValueExtendedProperties = @(@{ id = $script:GalProp.Photo; value = $Photos[$c.SourceId].Hash }) }; $res.Photos++
+                } catch { $res.Failed++; $errors.Add("Photo: $($_.Exception.Message)") }
+            }
             foreach ($c in @($plan.Delete) + @($plan.Duplicate)) {
-                try { $null = Invoke-GalGraph DELETE "$url/$($c.id)"; $res.Deleted++ }
+                # Not DELETE: that would fill the user's Deleted Items with former colleagues.
+                try { $null = Invoke-GalGraph POST "$url/$($c.id)/permanentDelete"; $res.Deleted++ }
                 catch { if ($_.Exception.Data['Status'] -eq 404) { $res.Deleted++ } else { $res.Failed++; $errors.Add($_.Exception.Message) } }
             }
             if ($Remove -and $folder.Owned -and -not $res.Failed) {
                 $left = @(Invoke-GalGraph GET "$url`?`$top=1&`$select=id").value.Count + @((Invoke-GalGraph GET "$($folder.Base)/$($folder.Id)/childFolders?`$top=1&`$select=id").value).Count
-                if (-not $left) { $null = Invoke-GalGraph DELETE "$($folder.Base)/$($folder.Id)" }
+                # DELETE fails if Deleted Items already holds a folder of the same name.
+                if (-not $left) { $null = Invoke-GalGraph POST "$($folder.Base)/$($folder.Id)/permanentDelete" }
             }
         }
         if ($plan.Blocked) { $res.Status = 'BLOCKED'; $res.Message = "Nothing deleted: $($plan.BlockReason)." }
@@ -362,9 +430,11 @@ function Get-GalSource {
     $q = @{ ResultSize = 'Unlimited'; ErrorAction = 'Stop'; WarningAction = 'SilentlyContinue' }
     $src = $ProfileConfig.Source
     $found = if ($src.AddressList) {
-        $list = Get-AddressList -Identity $src.AddressList -ErrorAction Stop
-        if (-not $list.RecipientFilter) { throw "Address list '$($src.AddressList)' has no recipient filter." }
-        Get-Recipient @q -RecipientPreviewFilter $list.RecipientFilter
+        # Get-AddressList needs a role that nobody has by default. Every recipient carries its lists, which is also what users see.
+        $list = '\' + $src.AddressList.TrimStart('\')
+        $members = @(Get-Recipient @q | Where-Object { $list -in @($_.AddressListMembership | ForEach-Object { "$_" }) })
+        if (-not $members.Count) { throw "Address list '$($src.AddressList)' not found or empty." }
+        $members
     } elseif ($src.Filter) { Get-Recipient @q -Filter $src.Filter }
     else { Get-Recipient @q -RecipientTypeDetails $ProfileConfig.Types }
 

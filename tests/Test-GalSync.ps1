@@ -23,6 +23,15 @@ if ($Mutate) {
         , @('DeleteMissing off keeps the contact', 'elseif ($KeepMissing) { $plan.Obsolete++ }', '')
         , @('remove profile ignores DeleteMissing off', '-eq $false -and -not $Remove)', '-eq $false)')
         , @('DeleteMissing must be a boolean', 'if ($p.DeleteMissing -isnot [bool])', 'if ($false)')
+        , @('nothing goes to Deleted Items', 'Invoke-GalGraph POST "$url/$($c.id)/permanentDelete"', 'Invoke-GalGraph DELETE "$url/$($c.id)"')
+        , @('address list: only members', '$list -in @($_.AddressListMembership | ForEach-Object { "$_" })', '$true')
+        , @('address list: unknown name stops', 'if (-not $members.Count) { throw', 'if ($false) { throw')
+        , @('tenant-wide write permission stops', 'if (''Contacts.ReadWrite'' -in @($claims.roles))', 'if ($false)')
+        , @('photo removed in the GAL disappears', 'if ($has -and -not $new)', 'if ($false)')
+        , @('photo unchanged is not uploaded again', 'if ($new -and $has -ne $new)', 'if ($new)')
+        , @('unreadable photo is kept', 'if ($Photos -and $Photos.ContainsKey($id))', 'if ($Photos)')
+        , @('photo error is not taken for no photo', 'if ($_.Exception.Data[''Status''] -eq 404) { $h', 'if ($true) { $h')
+        , @('folder open to users is noticed', '($r.FileSystemRights -band $write)', '$false')
         , @('unreadable recipient keeps its contact', 'elseif ($id -in $KeepIds) { $plan.Unchanged++ }', '')
         , @('duplicate is removed', 'if ($seen[$id]) { $plan.Duplicate.Add($c); continue }', '')
         , @('renamed folder is found again', 'if ($last) { $hit = $children |', 'if ($false) { $hit = $children |')
@@ -83,7 +92,7 @@ Check 'example configuration is valid' ($e.Profiles[0].Name -eq 'Company')
 # ---------------------------------------------------------------- source
 $all = @('displayName', 'mail', 'mobilePhone', 'businessPhone', 'city')
 $prof = @{ Name = 'Firma'; Types = @('UserMailbox', 'MailContact'); Exclude = @('svc-*'); Fields = $all; Source = @{ GAL = $true }; TargetFolder = @{ Below = 'Contacts'; Path = @('Firma') } }
-function New-Recipient($Id, $Smtp, $Type = 'UserMailbox', $Hidden = $false) { [pscustomobject]@{ ExternalDirectoryObjectId = $Id; PrimarySmtpAddress = $Smtp; RecipientTypeDetails = $Type; HiddenFromAddressListsEnabled = $Hidden } }
+function New-Recipient($Id, $Smtp, $Type = 'UserMailbox', $Hidden = $false) { [pscustomobject]@{ AddressListMembership = [Collections.ArrayList]@($(if ($Type -eq 'MailContact') { '\All Contacts' } else { '\All Users' }), '\All Recipients(VLV)'); ExternalDirectoryObjectId = $Id; PrimarySmtpAddress = $Smtp; RecipientTypeDetails = $Type; HiddenFromAddressListsEnabled = $Hidden } }
 $recipients = @((New-Recipient 'u1' 'a@x'), (New-Recipient 'u2' 'h@x' 'UserMailbox' $true), (New-Recipient 'u3' 'svc-1@x'), (New-Recipient 'u4' 'r@x' 'RoomMailbox'), (New-Recipient 'c1' 'k@y' 'MailContact'), (New-Recipient 'u9' 'n@x'))
 function Get-Recipient { [CmdletBinding()] param($ResultSize, $Filter, $RecipientPreviewFilter, $RecipientTypeDetails) $script:recipients }
 $gu = @{}; foreach ($i in 'u1', 'u2', 'u3', 'u4') { $gu[$i] = [pscustomobject]@{ id = $i; displayName = "Name $i "; mail = "$i@X.de"; mobilePhone = '1'; businessPhones = @('2'); city = 'Aachen' } }
@@ -95,6 +104,12 @@ Check 'mail contact: phones and address' ($s.Records.c1.mobilePhone -eq '7' -and
 Check 'values are trimmed, mail in lower case' ($s.Records.u1.displayName -eq 'Name u1' -and $s.Records.u1.mail -ceq 'u1@x.de')
 Check 'recipient unknown to Graph is kept aside' (($s.KeepIds -join ',') -eq 'u9')
 
+$prof.Source = @{ AddressList = 'All Contacts' }; $s = Get-GalSource $prof $gu $gc
+Check 'address list: only members' (($s.Records.Keys -join ',') -eq 'c1')
+$prof.Source = @{ AddressList = 'Gibt es nicht' }
+Check 'address list: unknown name stops' ((Get-Error { Get-GalSource $prof $gu $gc }) -match 'not found or empty')
+$prof.Source = @{ GAL = $true }
+
 # ---------------------------------------------------------------- in-memory mailbox
 $realGraph = ${function:Invoke-GalGraph}
 $script:next = 0
@@ -104,19 +119,25 @@ function Invoke-GalGraph {
     param([string]$Method, [string]$Path, $Body, [int]$MaxTries)
     if ($Method -ne 'GET') { $script:writes.Add("$Method $Path") }
     $p = ($Path -split '\?')[0] -replace '^/users/[^/]+/contactFolders/', ''
-    $folder, $kind, $id = $p.Split('/')
+    $folder, $kind, $id, $photo = $p.Split('/')
+    if ($kind -eq 'permanentDelete') { $script:folders.Remove($folder); return }
+    if ($photo -eq 'permanentDelete') { $script:contacts.Remove($id); return }
+    if ($photo) { $script:contacts[$id].photo = $Body; return }
     if ($kind -eq 'childFolders') {
         if ($Method -eq 'POST') { $n = "f$((++$script:next))"; $script:folders[$n] = @{ id = $n; name = $Body.displayName; parent = $folder; props = @($Body.singleValueExtendedProperties) }; return ConvertTo-Answer @{ id = $n } }
         return ConvertTo-Answer @{ value = @($script:folders.Values | Where-Object { $_.parent -eq $folder } | ForEach-Object { @{ id = $_.id; displayName = $_.name; singleValueExtendedProperties = $_.props } }) }
     }
-    if (-not $kind) { if ($Method -eq 'DELETE') { $script:folders.Remove($folder) }; return }
+    if ($Method -eq 'DELETE') { $script:softDeletes++; if ($id) { $script:contacts.Remove($id) } else { $script:folders.Remove($folder) }; return }
     if ($Method -eq 'GET') { return ConvertTo-Answer @{ value = @($script:contacts.Values | Where-Object { $_.folder -eq $folder } | ForEach-Object { $_.data }) } }
-    if ($Method -eq 'DELETE') { $script:contacts.Remove($id); return }
     if ($Method -eq 'POST') {
         if ($script:failPost -and $Body.displayName -in $script:failPost) { throw 'Graph 400 test' }
         $id = "k$((++$script:next))"; $script:contacts[$id] = @{ folder = $folder; data = @{ id = $id } }
     }
-    foreach ($k in $Body.Keys) { $script:contacts[$id].data[$k] = $Body[$k] }
+    foreach ($k in $Body.Keys) {
+        # Extended properties are merged, not replaced
+        if ($k -eq 'singleValueExtendedProperties') { $ids = @($Body[$k].id); $script:contacts[$id].data[$k] = @(@($script:contacts[$id].data[$k]) | Where-Object { $_ -and $_.id -notin $ids }) + @($Body[$k]) }
+        else { $script:contacts[$id].data[$k] = $Body[$k] }
+    }
     ConvertTo-Answer @{ id = $id }
 }
 function New-Source([int]$Count) { $h = @{}; foreach ($i in 1..$Count) { $h["s$i"] = [ordered]@{ displayName = "Person $i"; mail = "p$i@x.de"; businessPhone = "0$i"; mobilePhone = "1$i"; city = 'Köln' } }; $h }
@@ -140,7 +161,7 @@ $r = Sync $src
 Check 'change by the user is overwritten' ($r.Updated -eq 1 -and (Find-Contact 'Person 4')[0].data.businessAddress.city -eq 'Köln')
 
 $src.Remove('s5'); $r = Sync $src
-Check 'recipient gone: exactly one DELETE' ($writes.Count -eq 1 -and $writes[0] -like 'DELETE*' -and -not (Find-Contact 'Person 5').Count)
+Check 'recipient gone: exactly one deletion' ($writes.Count -eq 1 -and $writes[0] -like '*/permanentDelete' -and -not (Find-Contact 'Person 5').Count)
 $contacts.Remove((Find-Contact 'Person 6')[0].data.id); $r = Sync $src
 Check 'contact deleted by the user is created again' ($r.Created -eq 1 -and (Find-Contact 'Person 6').Count -eq 1)
 
@@ -192,6 +213,20 @@ $prof.DeleteMissing = $false; $r = Sync @{} @{ Remove = $true }
 Check 'remove profile ignores DeleteMissing off' ($contacts.Count -eq 0)
 $prof.Remove('DeleteMissing')
 
+# ---------------------------------------------------------------- photos
+$prof.Remove('DeleteMissing'); New-Store
+$ph = @{}; foreach ($k in $small.Keys) { $ph[$k] = [pscustomobject]@{ Hash = "H$k"; Bytes = [byte[]](1, 2) } }; $ph.s3 = [pscustomobject]@{ Hash = ''; Bytes = $null }
+$r = Sync $small @{ Photos = $ph }
+Check 'photos are uploaded with new contacts' ($r.Photos -eq 2 -and $r.Failed -eq 0 -and @($contacts.Values | Where-Object { $_.photo }).Count -eq 2)
+$r = Sync $small @{ Photos = $ph }
+Check 'photo unchanged is not uploaded again' ($writes.Count -eq 0 -and $r.Unchanged -eq 3)
+$ph.s1 = [pscustomobject]@{ Hash = 'neu'; Bytes = [byte[]](3, 4) }; $r = Sync $small @{ Photos = $ph }
+Check 'changed photo is replaced' ($r.Photos -eq 1 -and (Find-Contact 'Person 1')[0].photo[0] -eq 3)
+$ph.s1 = [pscustomobject]@{ Hash = ''; Bytes = $null }; $r = Sync $small @{ Photos = $ph }
+Check 'photo removed in the GAL disappears' ((Find-Contact 'Person 1').Count -eq 1 -and -not (Find-Contact 'Person 1')[0].photo -and $contacts.Count -eq 3)
+$ph.Remove('s2'); $r = Sync $small @{ Photos = $ph }
+Check 'unreadable photo is kept' ($r.Failed -eq 0 -and $writes.Count -eq 0 -and (Find-Contact 'Person 2')[0].photo)
+
 New-Store; $script:failPost = 'Person 2', 'Person 3'; $r = Sync $src
 Check 'one failing contact does not stop the others' ($r.Status -eq 'ERROR' -and $r.Failed -eq 2 -and $contacts.Count -eq $src.Count - 2)
 $script:failPost = ''; $r = Sync $src
@@ -223,6 +258,26 @@ $err = Request POST @(503, 200)
 Check 'POST is not repeated after 503' ($err -match '503' -and $calls -eq 1)
 $err = Request GET @(403)
 Check 'missing permission is reported at once' ($err -match 'Graph 403 E: M' -and $calls -eq 1)
+
+Check 'nothing goes to Deleted Items' (-not $script:softDeletes)
+function Get-FakeToken($Roles) { 'x.' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ roles = $Roles } | ConvertTo-Json))).TrimEnd('=').Replace('+', '-').Replace('/', '_') + '.y' }
+Check 'tenant-wide write permission stops' ((Get-Error { Assert-GalPermission (Get-FakeToken @('User.Read.All', 'Contacts.ReadWrite')) }) -match 'ALL mailboxes')
+Check 'normal permissions are accepted' (-not (Get-Error { Assert-GalPermission (Get-FakeToken @('User.Read.All', 'OrgContact.Read.All')) }))
+function Invoke-GalGraph { param($Method, $Path, [switch]$Binary) if ($Path -like '*/ok/*') { return , [byte[]](1, 2, 3) }; $e = [InvalidOperationException]::new('x'); $e.Data['Status'] = $(if ($Path -like '*/none/*') { 404 } else { 403 }); throw $e }
+$h = Get-GalPhotos 'ok', 'none', 'denied'
+Check 'photo error is not taken for no photo' ($h.ok.Bytes.Count -eq 3 -and $h.none.Hash -eq '' -and -not $h.ContainsKey('denied'))
+
+# ---------------------------------------------------------------- folder rights for the scheduled task
+$d = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "galsync-$([guid]::NewGuid())")
+try {
+    $sid = [Security.Principal.SecurityIdentifier]'S-1-5-32-545'; $adm = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'; $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = Get-Acl -LiteralPath $d.FullName; $acl.SetAccessRuleProtection($true, $false)
+    foreach ($x in $adm, $me) { $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($x, 'FullControl', 'Allow')) }
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'ReadAndExecute', 'Allow')); Set-Acl -LiteralPath $d.FullName -AclObject $acl
+    Check 'folder read-only for users is accepted' (-not @(Get-GalWeakWriters $d.FullName).Count)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Modify', 'Allow')); Set-Acl -LiteralPath $d.FullName -AclObject $acl
+    Check 'folder open to users is noticed' (@(Get-GalWeakWriters $d.FullName).Count -eq 1)
+} finally { Remove-Item $d -Recurse -Force }
 
 "  $pass passed, $fail failed"
 exit [int][bool]$fail

@@ -11,6 +11,7 @@ Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Onlin
 - Eigene Kontakte erkennt das Skript an versteckten Kennzeichen im Kontakt. Alles andere im Ordner fasst es nie an.
 - Die GAL gewinnt: Ändert oder löscht jemand einen übernommenen Kontakt, stellt der nächste Lauf ihn wieder her.
 - Wer aus der Quelle verschwindet, verschwindet beim nächsten Lauf auch aus den Postfächern, z. B. nach dem Ausscheiden. Abschaltbar mit `DeleteMissing`.
+- Gelöschte Kontakte landen nicht in „Gelöschte Elemente“, sie sind sofort weg.
 - Sicherheitsbremse: Schrumpft die Quelle auffällig, wird nichts gelöscht. Nach einem echten Personalabbau einmal mit `-AllowMassDelete` starten.
 
 Ein deaktiviertes Konto steht weiter in der GAL, solange es nicht ausgeblendet oder gelöscht ist. Erst dann löscht das Skript den Kontakt.
@@ -19,7 +20,7 @@ Ein deaktiviertes Konto steht weiter in der GAL, solange es nicht ausgeblendet o
 
 - PowerShell 7.4 oder neuer und das Modul `ExchangeOnlineManagement` ab 3.6.0
 - App-Registrierung mit Zertifikat (kein Kennwort). In Entra zugestimmt: `User.Read.All`, `OrgContact.Read.All`, `GroupMember.Read.All`, `Exchange.ManageAsApp`, dazu eine Rolle mit Leserecht auf Empfänger
-- `Contacts.ReadWrite` **nicht** in Entra erteilen, sonst gilt es für alle Postfächer. Stattdessen in Exchange Online auf die Zielgruppe begrenzen:
+- `Contacts.ReadWrite` **nicht** in Entra erteilen, sonst gilt es für alle Postfächer. Das Skript bricht dann ab. Stattdessen in Exchange Online auf die Zielgruppe begrenzen:
 
 ```powershell
 New-ServicePrincipal -AppId <ClientId> -ObjectId <Objekt-ID der Unternehmensanwendung> -DisplayName GalContactSync
@@ -49,6 +50,16 @@ Copy-Item GalContactSync.config.example.psd1 GalContactSync.config.psd1   # dann
 
 Rückgabewert: 0 = alles in Ordnung, 1 = Fehler, 2 = Sicherheitsbremse hat Löschungen verhindert.
 
+## Täglich laufen lassen
+
+```powershell
+.\Install-GalSyncTask.ps1 -Time 03:30                  # als SYSTEM
+.\Install-GalSyncTask.ps1 -Account 'CONTOSO\galsync$'   # als gMSA
+.\Install-GalSyncTask.ps1 -Remove
+```
+
+Als Administrator starten. Das Zertifikat muss im Computerspeicher liegen. Der Ordner darf für normale Benutzer nicht änderbar sein, sonst bricht die Einrichtung ab. Ein zweiter Lauf mit derselben Konfiguration startet nicht, solange der erste läuft.
+
 ## Konfiguration
 
 Unbekannte Einstellungen brechen den Lauf ab.
@@ -67,7 +78,7 @@ Je Profil:
 | Einstellung | Bedeutung |
 |---|---|
 | `Name` | eindeutiger Name. Nach dem ersten Lauf nicht mehr ändern, er kennzeichnet die Kontakte |
-| `Source` | genau eines von `GAL` (`$true`), `AddressList` (Name) oder `Filter` (OPATH) |
+| `Source` | genau eines von `GAL` (`$true`), `AddressList` (Name, z. B. `All Contacts`; es zählt, wer in Exchange wirklich in der Liste steht) oder `Filter` (OPATH) |
 | `Types` | Empfängertypen, Standard `UserMailbox`, `MailUser`, `MailContact` |
 | `Exclude` | Adressmuster, die fehlen sollen, z. B. `svc-*@contoso.com` |
 | `TargetGroup` | Zielpostfächer = direkte Mitglieder dieser Gruppe |
@@ -75,6 +86,7 @@ Je Profil:
 | `TargetFolder` | Zielordner aus `Below` und `Path`, siehe unten |
 | `Fields` | `Standard` oder eine Liste: givenName, surname, displayName, mail, companyName, department, jobTitle, officeLocation, businessPhone, mobilePhone, street, postalCode, city, state, country |
 | `DeleteMissing` | Standard `$true`: Kontakte löschen, die nicht mehr in der Quelle stehen. `$false`: Sie bleiben und erscheinen im Protokoll als `Obsolete` |
+| `Photos` | Standard `$false`. `$true`: Profilfotos der Benutzer mitkopieren (240 x 240). Mail-Kontakte haben keine |
 | `Category` | sichtbare Kategorie in Outlook, optional |
 
 Zielordner:
