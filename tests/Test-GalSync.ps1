@@ -23,6 +23,8 @@ if ($Mutate) {
         , @('DeleteMissing off keeps the contact', 'elseif ($KeepMissing) { $plan.Obsolete++ }', '')
         , @('remove profile ignores DeleteMissing off', '-eq $false -and -not $Remove)', '-eq $false)')
         , @('DeleteMissing must be a boolean', 'if ($p.DeleteMissing -isnot [bool])', 'if ($false)')
+        , @('PowerShell in an open folder is refused', 'foreach ($p in $Pwsh, (Split-Path $Pwsh)) {', 'foreach ($p in @()) {')
+        , @('tool in an open folder is refused', 'foreach ($p in $Root, $ConfigPath,', 'foreach ($p in $ConfigPath,')
         , @('nothing goes to Deleted Items', 'Invoke-GalGraph POST "$url/$($c.id)/permanentDelete"', 'Invoke-GalGraph DELETE "$url/$($c.id)"')
         , @('network error: POST is not repeated', 'if ($Method -eq ''POST'' -or $try -ge $MaxTries) { throw }', 'if ($try -ge $MaxTries) { throw }')
         , @('network error: GET is repeated', 'if ($Method -eq ''POST'' -or $try -ge $MaxTries) { throw }', 'throw')
@@ -349,6 +351,20 @@ try {
     Check 'folder read-only for users is accepted' (-not @(Get-GalWeakWriters $d.FullName).Count)
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Modify', 'Allow')); Set-Acl -LiteralPath $d.FullName -AclObject $acl
     Check 'folder open to users is noticed' (@(Get-GalWeakWriters $d.FullName).Count -eq 1)
+    # The open folder once holds the tool and once PowerShell; the closed one lies next to it
+    $shut = New-Item -ItemType Directory "$($d.FullName)-shut"
+    $acl.RemoveAccessRuleAll([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Modify', 'Allow')); Set-Acl -LiteralPath $shut.FullName -AclObject $acl
+    foreach ($x in $d, $shut) {
+        foreach ($n in 'pwsh.exe', 'c.psd1', 'Sync-GalContacts.ps1', 'GalSync-Functions.ps1') {
+            $null = New-Item -ItemType File (Join-Path $x $n); Set-Acl -LiteralPath (Join-Path $x $n) -AclObject $(
+                $a = [Security.AccessControl.FileSecurity]::new(); $a.SetAccessRuleProtection($true, $false); $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'Allow')); $a)
+        }
+    }
+    $try = { param($r, $p) try { Assert-GalTaskFiles $r "$r\c.psd1" "$p\pwsh.exe"; '' } catch { "$_" } }
+    Check 'closed folders are accepted for the task' ((& $try $shut.FullName $shut.FullName) -eq '')
+    Check 'PowerShell in an open folder is refused' ((& $try $shut.FullName $d.FullName) -like '*change PowerShell itself*')
+    Check 'tool in an open folder is refused' ((& $try $d.FullName $shut.FullName) -like '*Move the folder*')
+    Remove-Item $shut -Recurse -Force
 } finally { Remove-Item $d -Recurse -Force }
 
 "  $pass passed, $fail failed"

@@ -101,6 +101,8 @@ In der Oberfläche unter **Schedule and runs**: Uhrzeit und Konto wählen, **Cre
 
 ![Zeitplan und Läufe](bilder/laeufe.png)
 
- Bei einem gMSA braucht das Konto Leserecht auf den privaten Schlüssel: `certlm.msc` > Zertifikat > Alle Aufgaben > Private Schlüssel verwalten.
+Die Aufgabe läuft mit hohen Rechten. Deshalb dürfen normale Benutzer weder den Ordner des Werkzeugs noch den von PowerShell 7 ändern können, sonst lehnt das Skript ab. Mit beiden unter `C:\Program Files` passt es. Auch das Modul `ExchangeOnlineManagement` muss für alle Benutzer installiert sein (`Install-Module ExchangeOnlineManagement -Scope AllUsers`).
+
+Bei einem gMSA braucht das Konto Leserecht auf den privaten Schlüssel: `certlm.msc` > Zertifikat > Alle Aufgaben > Private Schlüssel verwalten.
 
 Weiter mit [Betrieb und Fehlersuche](betrieb.md).

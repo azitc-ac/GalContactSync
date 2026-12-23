@@ -327,6 +327,18 @@ function Get-GalWeakWriters([string]$Path) {
     }
 }
 
+function Assert-GalTaskFiles([string]$Root, [string]$ConfigPath, [string]$Pwsh) {
+    # The task runs with high rights, so ordinary users must not be able to change anything it starts
+    foreach ($p in $Pwsh, (Split-Path $Pwsh)) {
+        $open = @(Get-GalWeakWriters $p)
+        if ($open.Count) { throw "Ordinary users can change PowerShell itself in '$p' ($($open -join ', ')). The task would run their changes with high rights. Install PowerShell 7 under C:\Program Files and start this script with it." }
+    }
+    foreach ($p in $Root, $ConfigPath, (Join-Path $Root 'Sync-GalContacts.ps1'), (Join-Path $Root 'GalSync-Functions.ps1')) {
+        $open = @(Get-GalWeakWriters $p)
+        if ($open.Count) { throw "Ordinary users can change '$p' ($($open -join ', ')). The task would run their changes with high rights. Move the folder, for example to C:\Program Files\GalContactSync." }
+    }
+}
+
 function Get-GalPages {
     param([Parameter(Mandatory)][string]$Path)
     while ($Path) {

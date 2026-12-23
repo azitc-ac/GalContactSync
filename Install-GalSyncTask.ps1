@@ -6,6 +6,7 @@
     The task runs as SYSTEM or as a gMSA, without a stored password. The certificate must be in the computer store,
     and for a gMSA the account needs read access to its private key.
     Because the task runs with high rights, the script refuses a folder in which ordinary users can change files.
+    That applies to its own folder and to the one PowerShell 7 is started from.
     Run it as administrator.
 .PARAMETER Time
     Daily start, default 02:00.
@@ -37,12 +38,9 @@ if ($Remove) {
 $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).ProviderPath
 $config = Read-GalConfig $ConfigPath
 if (-not (Test-Path "Cert:\LocalMachine\My\$($config.CertificateThumbprint)")) { throw "Certificate $($config.CertificateThumbprint) is not in the computer store (LocalMachine\My). The task cannot use a certificate from your user store." }
-foreach ($p in $PSScriptRoot, $ConfigPath, (Join-Path $PSScriptRoot 'Sync-GalContacts.ps1'), (Join-Path $PSScriptRoot 'GalSync-Functions.ps1')) {
-    $open = @(Get-GalWeakWriters $p)
-    if ($open.Count) { throw "Ordinary users can change '$p' ($($open -join ', ')). The task would run their changes with high rights. Move the folder, for example to C:\Program Files\GalContactSync." }
-}
-
 $pwsh = (Get-Process -Id $PID).Path
+Assert-GalTaskFiles -Root $PSScriptRoot -ConfigPath $ConfigPath -Pwsh $pwsh
+
 $action = New-ScheduledTaskAction -Execute $pwsh -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'Sync-GalContacts.ps1')`" -ConfigPath `"$ConfigPath`" -Scheduled" -WorkingDirectory $PSScriptRoot
 $trigger = New-ScheduledTaskTrigger -Daily -At $Time
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 20)
