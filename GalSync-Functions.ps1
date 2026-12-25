@@ -663,10 +663,12 @@ function Save-GalConfig {
     <# Checks the new configuration before it replaces the old one; the old one stays as .bak #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][Collections.IDictionary]$Config)
     $new = "$Path.new.psd1"
+    $inner = { param($e) $x = $e.Exception; while ($x.InnerException) { $x = $x.InnerException }; $x.Message.Replace($new, $Path) }
     try {
-        [IO.File]::WriteAllText($new, (ConvertTo-GalConfigText $Config) + "`n", [Text.UTF8Encoding]::new($true))
+        try { [IO.File]::WriteAllText($new, (ConvertTo-GalConfigText $Config) + "`n", [Text.UTF8Encoding]::new($true)) }
+        catch { throw "$Path cannot be written. Check that the folder exists and that you may write there. ($(& $inner $_))" }
         $null = Read-GalConfig $new
-        if (Test-Path -LiteralPath $Path) { Copy-Item -LiteralPath $Path "$Path.bak" -Force }
-        [IO.File]::Move($new, $Path, $true)
+        try { if (Test-Path -LiteralPath $Path) { Copy-Item -LiteralPath $Path "$Path.bak" -Force }; [IO.File]::Move($new, $Path, $true) }
+        catch { throw "$Path cannot be replaced. Check that the file is not write-protected and that you may write there. ($(& $inner $_))" }
     } finally { Remove-Item -LiteralPath $new -ErrorAction SilentlyContinue }
 }

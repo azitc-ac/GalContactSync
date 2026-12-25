@@ -91,7 +91,7 @@ In der Oberfläche unter **Schedule and runs** oder als Skript:
 .\Install-GalSyncTask.ps1 -Remove
 ```
 
-Als Administrator starten. Die Aufgabe heißt immer `GalContactSync`: je Rechner eine Konfiguration, `-Remove` entfernt genau diese Aufgabe. Ob sie lief, zeigen **Schedule and runs** oder `Get-ScheduledTaskInfo GalContactSync` (`LastTaskResult`). Das Zertifikat muss im Computerspeicher liegen, und PowerShell 7 muss wie das Werkzeug in einem Ordner liegen, den normale Benutzer nicht ändern können. Der Ordner darf für normale Benutzer nicht änderbar sein, sonst bricht die Einrichtung ab. Ein zweiter Lauf mit derselben Konfiguration startet nicht, solange der erste läuft.
+Als Administrator starten. Die Aufgabe heißt immer `GalContactSync`: je Rechner eine Konfiguration, `-Remove` entfernt genau diese Aufgabe. Ob sie lief, zeigen **Schedule and runs** oder `Get-ScheduledTaskInfo GalContactSync` (`LastTaskResult`). Das Zertifikat muss im Computerspeicher liegen, und PowerShell 7 muss wie das Werkzeug in einem Ordner liegen, den normale Benutzer nicht ändern können. Sonst bricht die Einrichtung ab. Ein zweiter Lauf mit derselben Konfiguration startet nicht, solange der erste läuft.
 
 ## Konfiguration
 

@@ -23,6 +23,8 @@ if ($Mutate) {
         , @('DeleteMissing off keeps the contact', 'elseif ($KeepMissing) { $plan.Obsolete++ }', '')
         , @('remove profile ignores DeleteMissing off', '-eq $false -and -not $Remove)', '-eq $false)')
         , @('file without assignments is valid, without the setting it is not', 'if (-not $c.ContainsKey(''Profiles''))', 'if ($false)')
+        , @('saving into a missing folder names the file and what to check', 'catch { throw "$Path cannot be written', 'catch { throw; "$Path cannot be written')
+        , @('saving over a write-protected file names the file and what to check', 'catch { throw "$Path cannot be replaced', 'catch { throw; "$Path cannot be replaced')
         , @('DeleteMissing must be a boolean', 'if ($p.DeleteMissing -isnot [bool])', 'if ($false)')
         , @('PowerShell in an open folder is refused', 'foreach ($p in $Pwsh, (Split-Path $Pwsh)) {', 'foreach ($p in @()) {')
         , @('tool in an open folder is refused', 'foreach ($p in $Root, $ConfigPath,', 'foreach ($p in $ConfigPath,')
@@ -408,7 +410,14 @@ try {
     [IO.File]::WriteAllText($bad, "@{`n TenantId = 't'`n ClientId 'c'`n}")
     $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String)
     Check 'command line names the line of a syntax error' ($out -match 'line 3' -and @($out.Trim() -split "`n").Count -le 3)
-} finally { Remove-Item $bad -ErrorAction SilentlyContinue }
+    [IO.File]::WriteAllText($bad, "@{ $head; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }"); $c = Read-GalConfig $bad
+    $text = try { Save-GalConfig (Join-Path "$bad.dir" 'c.psd1') $c; '' } catch { "$_" }
+    Check 'saving into a missing folder names the file and what to check' ($text -match 'c\.psd1 cannot be written\. Check' -and $text -notmatch 'Exception calling|new\.psd1')
+    (Get-Item $bad).IsReadOnly = $true
+    $text = try { Save-GalConfig $bad $c; '' } catch { "$_" }
+    Check 'saving over a write-protected file names the file and what to check' ($text -match 'cannot be replaced\. Check that the file is not write-protected' -and $text -notmatch 'Exception calling|new\.psd1' -and -not (Test-Path "$bad.new.psd1"))
+    (Get-Item $bad).IsReadOnly = $false
+} finally { Remove-Item $bad, "$bad.bak" -ErrorAction SilentlyContinue }
 foreach ($s in 'Sync-GalContacts.ps1', 'Install-GalSyncTask.ps1', 'GalContactSync-UI.ps1') {
     $h = Get-Help (Join-Path $root $s)
     Check "Get-Help shows the help of $s" ("$($h.Synopsis)".Trim() -and "$($h.Synopsis)" -notmatch '<CommonParameters>')
