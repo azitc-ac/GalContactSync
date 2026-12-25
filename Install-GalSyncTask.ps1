@@ -1,4 +1,5 @@
 ﻿#Requires -Version 7.4
+
 <#
 .SYNOPSIS
     Creates or removes the scheduled task that runs Sync-GalContacts.ps1 once a day.

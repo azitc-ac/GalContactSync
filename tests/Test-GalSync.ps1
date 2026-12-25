@@ -367,5 +367,20 @@ try {
     Remove-Item $shut -Recurse -Force
 } finally { Remove-Item $d -Recurse -Force }
 
+# ---------------------------------------------------------------- scripts as the administrator starts them
+$root = Split-Path $PSScriptRoot; $exe = (Get-Process -Id $PID).Path
+$bad = Join-Path ([IO.Path]::GetTempPath()) "galsync-$([guid]::NewGuid()).psd1"
+try {
+    [IO.File]::WriteAllText($bad, "@{ $head; SaftyMinRatio = 0.5; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }")
+    $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String); $code = $LASTEXITCODE
+    Check 'command line names the misspelled setting' ($out -match "unknown setting 'SaftyMinRatio'" -and $out -notmatch 'Complete-GalRun' -and $code -eq 1 -and @($out.Trim() -split "`n").Count -le 3)
+    $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath "$bad.missing" -WhatIf 2>&1 | Out-String)
+    Check 'command line names a missing configuration' ($out -match 'Configuration not found' -and $out -notmatch 'Complete-GalRun')
+} finally { Remove-Item $bad -ErrorAction SilentlyContinue }
+foreach ($s in 'Sync-GalContacts.ps1', 'Install-GalSyncTask.ps1', 'GalContactSync-UI.ps1') {
+    $h = Get-Help (Join-Path $root $s)
+    Check "Get-Help shows the help of $s" ("$($h.Synopsis)".Trim() -and "$($h.Synopsis)" -notmatch '<CommonParameters>')
+}
+
 "  $pass passed, $fail failed"
 exit [int][bool]$fail

@@ -1,4 +1,5 @@
 ﻿#Requires -Version 7.4
+
 <#
 .SYNOPSIS
     Writes entries of the global address list as contacts into Exchange Online mailboxes and keeps them up to date.
@@ -45,7 +46,8 @@ $ErrorActionPreference = 'Stop'
 $functions = Join-Path $PSScriptRoot 'GalSync-Functions.ps1'
 . $functions
 
-$config = Read-GalConfig $ConfigPath
+# A problem in the configuration is reported in one line; no run is recorded, because the log folder is not known yet.
+try { $config = Read-GalConfig $ConfigPath } catch { [Console]::Error.WriteLine("Configuration: $($_.Exception.Message)"); exit 1 }
 $wanted = if ($RemoveProfile) { @($RemoveProfile) } else { @($ProfileName | Where-Object { $_ }) }
 foreach ($n in $wanted) { if ($n -notin $config.Profiles.Name) { throw "Profile '$n' is not in the configuration." } }
 $profiles = @($config.Profiles | Where-Object { -not $wanted.Count -or $_.Name -in $wanted })

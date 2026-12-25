@@ -166,6 +166,8 @@ try {
     Check 'without administrator rights the schedule cannot be changed' (-not $ui.ScheduleSave.IsEnabled -and -not $ui.ScheduleRemove.IsEnabled -and $ui.Elevate.Visibility -eq 'Visible' -and $ui.ScheduleText.Text -match 'administrators')
     Check 'runs are shown, newest first' ($ui.RunList.Items.Count -eq 4 -and $ui.RunList.Items[0].Title -eq '2026-05-04 02:00  ERRORS' -and $ui.RunText.Text -match '1 with errors')
     Check 'problems are listed first' ($ui.RunRows.Items.Count -eq 3 -and $ui.RunRows.Items[0].Mailbox -eq 'bert@contoso.com')
+    $ui.RunList.SelectedIndex = 1
+    Check 'run with a single mailbox is shown' ($ui.RunRows.Items.Count -eq 1 -and $ui.RunRows.Items[0].Mailbox -eq 'anna@contoso.com')
     $ui.RunList.SelectedIndex = 2
     Check 'stopped run names the reason' ($ui.RunText.Text -eq 'Stopped: Certificate not found' -and $ui.RunRows.Items.Count -eq 0)
     Tick $ui.RunsScheduled $true
@@ -190,6 +192,18 @@ try {
     Check 'schedule can be removed' ($script:shell.With[1].Remove)
     $script:task.ConfigPath = 'D:\other.psd1'; Click $ui.RunsRefresh
     Check 'schedule of another configuration is noticed' ($ui.ScheduleHint.Text -match 'other.psd1')
+
+    # ---- new group with fixed people only, file with a misspelled setting
+    $ui.Tabs.SelectedItem = $ui.TabGroups
+    Click $ui.GroupAdd; $ui.GroupName.Text = 'Fixed only'; Add-UiMember 'anna@contoso.com'
+    $fixed = @((Get-UiConfigToSave).Groups | Where-Object { $_.Name -eq 'Fixed only' })[0]
+    Check 'untouched empty rule of a new group is not saved' ($fixed -and -not $fixed.Contains('Rules') -and @($fixed.Members).Count -eq 1)
+    Click $ui.RuleAdd; (All $ui.GroupRules ([Windows.Controls.ComboBox]))[-1].Text = 'Contoso'
+    $fixed = @((Get-UiConfigToSave).Groups | Where-Object { $_.Name -eq 'Fixed only' })[0]
+    Check 'a rule with a value is saved' (@($fixed.Rules).Count -eq 1 -and $fixed.Rules[0].Company -eq 'Contoso')
+    [IO.File]::WriteAllText($tmp, "@{ TenantId='t'; ClientId='c'; CertificateThumbprint='AB'; Organization='o'; SaftyMinRatio = 0.5 }")
+    Read-UiConfig
+    Check 'misspelled setting is reported when the file is read' ($app.LoadProblem -match "unknown setting 'SaftyMinRatio'")
 } catch { Check "no error: $($_.Exception.Message) $($_.ScriptStackTrace)" $false }
 finally { Remove-Item $tmp, "$tmp.bak" -ErrorAction SilentlyContinue; if ($logs) { Remove-Item $logs -Recurse -Force } }
 "  $pass passed, $fail failed"

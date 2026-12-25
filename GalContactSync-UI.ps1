@@ -1,4 +1,5 @@
 ﻿#Requires -Version 7.4
+
 <#
 .SYNOPSIS
     Window for GalContactSync: groups of people, who gets which contacts, preview and run.
@@ -185,6 +186,9 @@ function Read-UiConfig {
     if (Test-Path -LiteralPath $ConfigPath) {
         $raw = Import-PowerShellDataFile -LiteralPath $ConfigPath
         foreach ($k in $raw.Keys | Sort-Object) { $app.Config[$k] = $raw[$k] }
+        # A misspelled setting would be shown with its default; the window says so when it opens.
+        $app.LoadProblem = ''
+        try { $null = Read-GalConfig $ConfigPath } catch { if ($_.Exception.Message -match 'unknown setting') { $app.LoadProblem = $_.Exception.Message } }
     }
     $app.Config.Groups = @($app.Config.Groups | Where-Object { $_ } | ForEach-Object {
             $g = [ordered]@{ Name = $_.Name; All = [bool]$_.All }
@@ -207,7 +211,10 @@ function Get-UiConfigToSave {
     $c.Groups = @($app.Config.Groups | ForEach-Object {
             $g = [ordered]@{ Name = $_.Name }
             if ($_.All) { $g.All = $true }
-            foreach ($k in 'Rules', 'Members', 'MembersOf', 'AddressLists') { if (-not $_.All -and $_[$k].Count) { $g[$k] = $_[$k] } }
+            # A rule in which no value was entered is the empty row of a new group, not a rule.
+            $own = @{ Members = $_.Members; MembersOf = $_.MembersOf; AddressLists = $_.AddressLists }
+            $own.Rules = @($_.Rules | Where-Object { $rule = $_; @($rule.Keys | Where-Object { "$($rule[$_])".Trim() }).Count })
+            foreach ($k in 'Rules', 'Members', 'MembersOf', 'AddressLists') { if (-not $_.All -and @($own[$k]).Count) { $g[$k] = @($own[$k]) } }
             if ($_.Exclude.Count) { $g.Exclude = $_.Exclude }
             $g })
     $c.Profiles = @($app.Config.Profiles | ForEach-Object { $p = [ordered]@{}; foreach ($k in $_.Keys) { if ($k -ne 'Category' -or $_[$k]) { $p[$k] = $_[$k] } }; $p })
@@ -535,7 +542,9 @@ function Update-UiRuns {
 function Show-UiRun {
     $r = if ($ui.RunList.SelectedIndex -ge 0) { $app.Runs[$ui.RunList.SelectedIndex] }
     # Problems first
-    $ui.RunRows.ItemsSource = if ($r) { [object[]]@($r.Rows | Sort-Object { $_.Status -eq 'OK' }, Mailbox) }
+    # Assigned as an array: a run with a single mailbox must stay a list.
+    [object[]]$rows = if ($r) { @($r.Rows | Sort-Object { $_.Status -eq 'OK' }, Mailbox) } else { @() }
+    $ui.RunRows.ItemsSource = $rows
     $ui.RunText.Text = if ($r) { $r.Text } elseif ($ui.RunsScheduled.IsChecked) { 'No scheduled run yet.' } else { 'No runs yet.' }
 }
 function Set-UiSchedule([switch]$Remove) {
@@ -670,4 +679,5 @@ if ($app.Config.Profiles.Count) { $ui.ProfileList.SelectedIndex = 0 }
 if (-not $app.Config.TenantId) { $ui.Tabs.SelectedItem = $ui.TabConnection; Set-UiStatus 'Start here: enter the connection and load the people.' }
 elseif (-not $app.Config.Groups.Count) { $ui.Tabs.SelectedItem = $ui.TabGroups }
 else { Set-UiStatus $ConfigPath }
+if ($app.LoadProblem) { Set-UiStatus "The file has a setting this version does not know; the window shows the default instead. $($app.LoadProblem)" Error }
 if (-not $NoShow) { $null = $ui.Window.ShowDialog() }
