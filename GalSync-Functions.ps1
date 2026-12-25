@@ -194,6 +194,8 @@ function Compare-GalContacts {
         Delete = [Collections.Generic.List[object]]::new(); Duplicate = [Collections.Generic.List[object]]::new()
         Photo = [Collections.Generic.List[object]]::new()
         Unchanged = 0; Obsolete = 0; Foreign = 0; Blocked = $false; BlockReason = ''
+        # One entry per contact that changes: Action (Create, Update, Delete, Blocked) and Name. Blocked = held back by the safety brake.
+        Changes = [Collections.Generic.List[object]]::new()
     }
     $seen = @{}
     foreach ($c in @($Existing | Where-Object { $_ })) {
@@ -227,12 +229,47 @@ function Compare-GalContacts {
         $limit = [Math]::Max($FreeDeletes, [Math]::Floor($seen.Count * (1 - $MinRatio) + 1e-9))
         if (-not $Source.Count) { $plan.BlockReason = 'the source is empty' }
         elseif ($plan.Delete.Count -gt $limit) { $plan.BlockReason = "$($plan.Delete.Count) of $($seen.Count) contacts would be deleted, limit is $limit" }
-        if ($plan.BlockReason) { $plan.Blocked = $true; $plan.Obsolete = $plan.Delete.Count; $plan.Delete.Clear() }
+        if ($plan.BlockReason) {
+            foreach ($c in $plan.Delete) { $plan.Changes.Add([pscustomobject]@{ Action = 'Blocked'; Name = "$($c.displayName)" }) }
+            $plan.Blocked = $true; $plan.Obsolete = $plan.Delete.Count; $plan.Delete.Clear()
+        }
     }
+    foreach ($c in $plan.Create) { $plan.Changes.Add([pscustomobject]@{ Action = 'Create'; Name = "$($c.Record.displayName)" }) }
+    foreach ($c in $plan.Update) { $plan.Changes.Add([pscustomobject]@{ Action = 'Update'; Name = "$($c.Record.displayName)" }) }
+    foreach ($c in @($plan.Delete) + @($plan.Duplicate)) { $plan.Changes.Add([pscustomobject]@{ Action = 'Delete'; Name = "$($c.displayName)" }) }
     return $plan
 }
 
 # ---------------------------------------------------------------- Graph
+function Format-GalError([string]$Message) {
+    <#
+      Puts the cause of a refused sign-in in front of the raw text of Entra. Other messages stay as they are.
+    #>
+    $hints = [ordered]@{
+        AADSTS700016 = 'The application (client) ID is not known in this tenant. Check the ID and the tenant.'
+        AADSTS90002  = 'The tenant was not found. Check the tenant name and the tenant ID.'
+        AADSTS900023 = 'The tenant ID is not valid. It is a GUID such as 00000000-0000-0000-0000-000000000000.'
+        AADSTS700027 = 'The certificate is not registered at the app. Upload it in Entra or use "Register app".'
+        AADSTS7000222 = 'The certificate registered at the app has expired. See "Zertifikat erneuern" in docs/betrieb.md.'
+        AADSTS7000112 = 'The app is disabled in this tenant.'
+        AADSTS65001 = 'The administrator consent for the app is missing.'
+    }
+    foreach ($code in $hints.Keys) { if ($Message -match "$code(?!\d)") { return "$($hints[$code]) ($code)" } }
+    return $Message
+}
+
+function Test-GalConnectionFormat([hashtable]$Connection) {
+    <#
+      What does not look right in the connection data, as sentences; empty if nothing is noticed. Empty values are not judged.
+    #>
+    $guid = '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+    if ("$($Connection.TenantId)" -and "$($Connection.TenantId)" -notmatch $guid) { 'Tenant ID does not look like a GUID (00000000-0000-0000-0000-000000000000).' }
+    if ("$($Connection.ClientId)" -and "$($Connection.ClientId)" -notmatch $guid) { 'Application (client) ID does not look like a GUID.' }
+    $t = "$($Connection.CertificateThumbprint)"
+    if ($t -and $t -notmatch '^[0-9a-fA-F]{40}$') { "Certificate thumbprint has $($t.Length) characters; expected are 40 (0-9, A-F)." }
+    if ("$($Connection.Organization)" -and "$($Connection.Organization)" -notmatch '^[^\s@]+\.[^\s@]+$') { 'Tenant should be a domain such as contoso.onmicrosoft.com.' }
+}
+
 function Get-GalCertificate([string]$Thumbprint) {
     # Not through the Cert: drive: with several mailboxes in parallel it is sometimes not there yet.
     foreach ($place in 'LocalMachine', 'CurrentUser') {
@@ -255,9 +292,16 @@ function Get-GalToken {
     $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
     if (-not $rsa) { throw "No access to the private key of certificate $Thumbprint." }
     $sig = $rsa.SignData([Text.Encoding]::UTF8.GetBytes($sign), 'SHA256', [Security.Cryptography.RSASignaturePadding]::Pss)
-    $r = Invoke-RestMethod -Method Post -Uri $uri -Body @{
-        client_id = $ClientId; scope = 'https://graph.microsoft.com/.default'; grant_type = 'client_credentials'
-        client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'; client_assertion = "$sign.$(& $b64 $sig)"
+    try {
+        $r = Invoke-RestMethod -Method Post -Uri $uri -Body @{
+            client_id = $ClientId; scope = 'https://graph.microsoft.com/.default'; grant_type = 'client_credentials'
+            client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'; client_assertion = "$sign.$(& $b64 $sig)"
+        }
+    } catch {
+        # The answer of Entra names the cause; the bare exception only says 400.
+        $text = try { "$(($_.ErrorDetails.Message | ConvertFrom-Json).error_description)" } catch { '' }
+        if (-not $text) { $text = $_.Exception.Message }
+        throw "Sign-in to Microsoft Graph failed. $(Format-GalError (($text -split "`r?`n")[0]))"
     }
     [pscustomobject]@{ Value = $r.access_token; Expires = (Get-Date).AddSeconds($r.expires_in) }
 }
@@ -395,7 +439,7 @@ function Sync-GalMailbox {
     #>
     param([Parameter(Mandatory)][string]$Mailbox, [Parameter(Mandatory)][hashtable]$ProfileConfig, [Parameter(Mandatory)][hashtable]$Source,
           [string[]]$KeepIds = @(), [double]$MinRatio = 0.9, [int]$FreeDeletes = 5, [switch]$AllowMassDelete, [switch]$Preview, [switch]$Remove, [hashtable]$Photos)
-    $res = [pscustomobject]@{ Mailbox = $Mailbox; Profile = $ProfileConfig.Name; Created = 0; Updated = 0; Deleted = 0; Photos = 0; Unchanged = 0; Obsolete = 0; Foreign = 0; Failed = 0; Status = 'OK'; Message = '' }
+    $res = [pscustomobject]@{ Mailbox = $Mailbox; Profile = $ProfileConfig.Name; Created = 0; Updated = 0; Deleted = 0; Photos = 0; Unchanged = 0; Obsolete = 0; Foreign = 0; Failed = 0; Status = 'OK'; Message = ''; Changes = @() }
     $errors = [Collections.Generic.List[string]]::new()
     try {
         if ($Remove) { $Source = @{}; $KeepIds = @(); $AllowMassDelete = $true }
@@ -404,7 +448,7 @@ function Sync-GalMailbox {
         $existing = if ($folder.Id) { Get-GalFolderContacts $folder } else { @() }
         $plan = Compare-GalContacts -Source $Source -Existing $existing -KeepIds $KeepIds -ProfileName $ProfileConfig.Name -Fields $ProfileConfig.Fields `
             -MinRatio $MinRatio -FreeDeletes $FreeDeletes -AllowMassDelete:$AllowMassDelete -KeepMissing:($ProfileConfig.DeleteMissing -eq $false -and -not $Remove) -Photos $Photos
-        $res.Unchanged = $plan.Unchanged; $res.Obsolete = $plan.Obsolete; $res.Foreign = $plan.Foreign
+        $res.Unchanged = $plan.Unchanged; $res.Obsolete = $plan.Obsolete; $res.Foreign = $plan.Foreign; $res.Changes = @($plan.Changes)
         if ($Preview) {
             $res.Created = $plan.Create.Count; $res.Updated = $plan.Update.Count; $res.Deleted = $plan.Delete.Count + $plan.Duplicate.Count
             $res.Photos = $plan.Photo.Count + @($plan.Create | Where-Object { $Photos -and $Photos[$_.SourceId].Hash }).Count

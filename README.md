@@ -76,7 +76,7 @@ Copy-Item GalContactSync.config.example.psd1 GalContactSync.config.psd1   # dann
 | `-Mailbox` | nur diese Postfächer |
 | `-RemoveProfile` | Kontakte des Profils aus allen versorgten Postfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist. Übergeordnete Ordner aus `Path` bleiben |
 | `-AllowMassDelete` | Sicherheitsbremse für diesen Lauf aufheben |
-| `-WhatIf` | Vorschau je Postfach |
+| `-WhatIf` | Vorschau je Postfach, mit den Namen der Kontakte, die angelegt, geändert oder gelöscht würden |
 | `-Scheduled` | setzt die geplante Aufgabe, damit die Laufliste die Herkunft zeigt |
 
 Rückgabewert: 0 = alles in Ordnung, 1 = Fehler, 2 = Sicherheitsbremse hat Löschungen verhindert.
@@ -91,7 +91,7 @@ In der Oberfläche unter **Schedule and runs** oder als Skript:
 .\Install-GalSyncTask.ps1 -Remove
 ```
 
-Als Administrator starten. Das Zertifikat muss im Computerspeicher liegen. Der Ordner darf für normale Benutzer nicht änderbar sein, sonst bricht die Einrichtung ab. Ein zweiter Lauf mit derselben Konfiguration startet nicht, solange der erste läuft.
+Als Administrator starten. Die Aufgabe heißt immer `GalContactSync`: je Rechner eine Konfiguration, `-Remove` entfernt genau diese Aufgabe. Ob sie lief, zeigen **Schedule and runs** oder `Get-ScheduledTaskInfo GalContactSync` (`LastTaskResult`). Das Zertifikat muss im Computerspeicher liegen, und PowerShell 7 muss wie das Werkzeug in einem Ordner liegen, den normale Benutzer nicht ändern können. Der Ordner darf für normale Benutzer nicht änderbar sein, sonst bricht die Einrichtung ab. Ein zweiter Lauf mit derselben Konfiguration startet nicht, solange der erste läuft.
 
 ## Konfiguration
 

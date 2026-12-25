@@ -207,6 +207,7 @@ function Find-Contact([string]$Name) { , @($script:contacts.Values | Where-Objec
 New-Store; $src = New-Source 20
 $r = Sync $src @{ Preview = $true }
 Check 'preview writes nothing' ($writes.Count -eq 0 -and $r.Created -eq 20)
+Check 'preview names who would be created' ($r.Changes.Count -eq 20 -and @($r.Changes | Where-Object { $_.Action -eq 'Create' -and $_.Name -eq 'Person 3' }).Count -eq 1)
 $r = Sync $src
 Check 'first run creates all' ($r.Created -eq 20 -and $contacts.Count -eq 20 -and $r.Status -eq 'OK')
 $r = Sync $src
@@ -220,7 +221,9 @@ Check 'removed value is cleared' ($r.Updated -eq 1 -and $null -eq (Find-Contact 
 $r = Sync $src
 Check 'change by the user is overwritten' ($r.Updated -eq 1 -and (Find-Contact 'Person 4')[0].data.businessAddress.city -eq 'Köln')
 
-$src.Remove('s5'); $r = Sync $src
+$src.Remove('s5'); $src.s7.mobilePhone = '777'; $r = Sync $src @{ Preview = $true }
+Check 'preview names who would be deleted and changed' ((($r.Changes | ForEach-Object { "$($_.Action) $($_.Name)" } | Sort-Object) -join ', ') -eq 'Delete Person 5, Update Person 7' -and $writes.Count -eq 0)
+$src.s7.mobilePhone = '17'; $r = Sync $src
 Check 'recipient gone: exactly one deletion' ($writes.Count -eq 1 -and $writes[0] -like '*/permanentDelete' -and -not (Find-Contact 'Person 5').Count)
 $contacts.Remove((Find-Contact 'Person 6')[0].data.id); $r = Sync $src
 Check 'contact deleted by the user is created again' ($r.Created -eq 1 -and (Find-Contact 'Person 6').Count -eq 1)
@@ -237,6 +240,7 @@ Check 'renamed folder is found again' ($folders.Count -eq 2 -and $writes.Count -
 
 $r = Sync @{}
 Check 'empty source deletes nothing' ($r.Status -eq 'BLOCKED' -and $r.Deleted -eq 0 -and $contacts.Count -eq 21)
+Check 'safety brake names whom it holds back' (@($r.Changes | Where-Object Action -eq 'Blocked').Count -eq $r.Obsolete -and $r.Obsolete -gt 0 -and @($r.Changes | Where-Object Action -eq 'Delete').Count -eq 0)
 $small = @{}; foreach ($k in 's1', 's2', 's3') { $small[$k] = $src[$k] }
 $r = Sync $small
 Check 'shrunken source deletes nothing' ($r.Status -eq 'BLOCKED' -and $contacts.Count -eq 21)
@@ -366,6 +370,12 @@ try {
     Check 'tool in an open folder is refused' ((& $try $d.FullName $shut.FullName) -like '*Move the folder*')
     Remove-Item $shut -Recurse -Force
 } finally { Remove-Item $d -Recurse -Force }
+
+# ---------------------------------------------------------------- sign-in errors
+Check 'unknown application is named in plain words' ((Format-GalError "Case when Message contains:AADSTS70011 Invalid scope. Mitigation: change the scope to be as expectedAADSTS700016: Application with identifier 'x' was not found in the directory") -eq 'The application (client) ID is not known in this tenant. Check the ID and the tenant. (AADSTS700016)')
+Check 'certificate that the app does not know is named' ((Format-GalError 'AADSTS700027: The certificate with identifier used to sign the client assertion is not registered on application.') -match '^The certificate is not registered at the app')
+Check 'other messages stay as they are' ((Format-GalError 'Graph 403 ErrorAccessDenied') -eq 'Graph 403 ErrorAccessDenied')
+Check 'connection format: wrong values are named, good and empty ones are not' (@(Test-GalConnectionFormat @{ TenantId = 'keine-guid'; ClientId = ''; CertificateThumbprint = ('A' * 39); Organization = 'contoso' }).Count -eq 3 -and @(Test-GalConnectionFormat @{ TenantId = [guid]::NewGuid().ToString(); ClientId = [guid]::NewGuid().ToString(); CertificateThumbprint = ('A' * 40); Organization = 'contoso.onmicrosoft.com' }).Count -eq 0)
 
 # ---------------------------------------------------------------- scripts as the administrator starts them
 $root = Split-Path $PSScriptRoot; $exe = (Get-Process -Id $PID).Path

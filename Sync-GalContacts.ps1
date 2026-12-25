@@ -54,6 +54,7 @@ $profiles = @($config.Profiles | Where-Object { -not $wanted.Count -or $_.Name -
 
 $null = New-Item -ItemType Directory -Path $config.LogPath -Force
 $log = Join-Path $config.LogPath ("GalContactSync_{0:yyyyMMdd_HHmmss}.csv" -f (Get-Date))
+$changesLog = $log -replace '\.csv$', '_changes.csv'
 # Start and result of the run for the list in the window. Written at the start, so an interrupted run is visible too.
 $run = [ordered]@{
     Kind = $(if ($WhatIf) { 'Preview' } elseif ($RemoveProfile) { 'Removal' } elseif ($Scheduled) { 'Scheduled' } else { 'Manual' })
@@ -81,7 +82,8 @@ $results = [Collections.Generic.List[object]]::new()
 $connected = $false
 try {
     Import-Module ExchangeOnlineManagement -MinimumVersion 3.6.0
-    Connect-ExchangeOnline -AppId $config.ClientId -CertificateThumbprint $config.CertificateThumbprint -Organization $config.Organization -ShowBanner:$false
+    try { Connect-ExchangeOnline -AppId $config.ClientId -CertificateThumbprint $config.CertificateThumbprint -Organization $config.Organization -ShowBanner:$false }
+    catch { throw "Sign-in to Exchange Online failed. $(Format-GalError $_.Exception.Message)" }
     $connected = $true
     Write-Host 'Reading recipients from Exchange Online ...'
     $directory = @(Get-Recipient -ResultSize Unlimited -ErrorAction Stop -WarningAction SilentlyContinue)
@@ -167,8 +169,19 @@ try {
                 $known.Remove($id); $_.Status = 'OK'
             } elseif (-not $WhatIf -and $_.Status -eq 'OK' -and $known[$id]) { $known[$id].Folder = ConvertTo-GalFolderKey $p.TargetFolder }
             $results.Add($_)
-            $_ | Export-Csv -LiteralPath $log -Append -Encoding utf8BOM
+            $_ | Select-Object -ExcludeProperty Changes | Export-Csv -LiteralPath $log -Append -Encoding utf8BOM
             Write-Host ("  {0,-8} {1}$(if ($_.Former) { ' (no longer a recipient)' }): +{2} ~{3} -{4} ={5} obsolete {6} photos {7} {8}" -f $_.Status, $_.Mailbox, $_.Created, $_.Updated, $_.Deleted, $_.Unchanged, $_.Obsolete, $_.Photos, $_.Message)
+            # Who is affected: every name in the file next to the log, the first ones on the screen in a preview.
+            $changes = @($_.Changes)
+            if ($changes.Count) {
+                $box = $_.Mailbox; $prof = $_.Profile
+                $changes | ForEach-Object { [pscustomobject]@{ Mailbox = $box; Profile = $prof; Action = $_.Action; Name = $_.Name } } | Export-Csv -LiteralPath $changesLog -Append -Encoding utf8BOM
+                if ($WhatIf) {
+                    $signs = @{ Create = '+'; Update = '~'; Delete = '-'; Blocked = '!' }
+                    $changes | Select-Object -First 20 | ForEach-Object { Write-Host "             $($signs[$_.Action]) $($_.Name)" }
+                    if ($changes.Count -gt 20) { Write-Host "             ... and $($changes.Count - 20) more, see $changesLog" }
+                }
+            }
         }
         if (-not $WhatIf) { if ($known.Count) { $state[$p.Name] = $known } else { $state.Remove($p.Name) }; Save-GalState $statePath $state }
     }

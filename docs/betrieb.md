@@ -33,6 +33,8 @@ Jeder Lauf schreibt eine CSV-Datei `GalContactSync_<Datum>_<Uhrzeit>.csv` in den
 | `Former` | Postfach ist nicht mehr Empfänger, die Kontakte werden entfernt |
 | `Throttled` | wie oft Microsoft gebremst hat |
 
+Wer betroffen ist, steht in `GalContactSync_<Datum>_<Uhrzeit>_changes.csv`: je Kontakt eine Zeile mit Postfach, Profil, `Action` (`Create`, `Update`, `Delete` oder `Blocked` für von der Sicherheitsbremse zurückgehaltene Löschungen) und Name. Die Datei entsteht bei der Vorschau und beim echten Lauf, sobald sich etwas ändert.
+
 Daneben liegt `GalContactSync_<Datum>_<Uhrzeit>.json` mit Art, Beginn, Ende, Rückgabewert und Abbruchgrund. Die Protokolle werden nicht automatisch gelöscht. `served-mailboxes.json` im selben Ordner **nicht löschen**: Ohne diese Datei weiß das Skript nicht mehr, wo es früher Kontakte angelegt hat, und kann dort nicht aufräumen.
 
 ## Überwachen
@@ -49,11 +51,13 @@ Die geplante Aufgabe zeigt den Rückgabewert als letztes Ergebnis:
 
 Würden auf einmal ungewöhnlich viele Kontakte verschwinden, löscht das Skript nichts und meldet `BLOCKED`. Neue und geänderte Kontakte schreibt es trotzdem.
 
-1. `.\Sync-GalContacts.ps1 -WhatIf` starten und prüfen, wer fehlt.
+1. `.\Sync-GalContacts.ps1 -WhatIf` starten und prüfen, wer fehlt. Die Vorschau nennt unter jedem Postfach die Namen: `+` neu, `~` geändert, `-` wird gelöscht, `!` von der Bremse zurückgehalten. Ab 20 Namen steht der Rest in der Datei `…_changes.csv`.
 2. Meist ist eine Regel zu eng oder ein Attribut wurde umbenannt, etwa die Firma. Dann die Gruppe berichtigen.
 3. Ist der Rückgang echt, einmal mit `-AllowMassDelete` starten.
 
 Ist die Quelle ganz leer, greift die Bremse immer.
+
+Gezählt wird je Postfach und Profil: Löschungen gegen die Kontakte, die das Profil in diesem Ordner schon angelegt hat. Bis `SafetyFreeDeletes` Löschungen gehen immer durch, darüber höchstens der Anteil `1 - SafetyMinRatio`. `-RemoveProfile` entfernt bewusst alles und fragt die Bremse nicht.
 
 ## Zertifikat erneuern
 
@@ -76,6 +80,9 @@ Am einfachsten **Connection > Register app**, als Administrator: Ist das Zertifi
 | `… does not exist in Exchange Online` | Eine feste Adresse in einer Gruppe gibt es nicht mehr. Aus der Gruppe nehmen |
 | `… recipients are not readable in Graph; their contacts stay unchanged` | Exchange kennt die Empfänger, Graph liefert sie nicht. Ihre Kontakte bleiben vorsichtshalber stehen |
 | `unknown setting '…'` | Tippfehler in der Konfiguration, die erlaubten Namen stehen dahinter |
+| `Sign-in … failed. The application (client) ID is not known in this tenant` | Anwendungs-ID oder Tenant stimmen nicht |
+| `Sign-in … failed. The tenant was not found` / `The tenant ID is not valid` | Tenant-Name oder Mandanten-ID prüfen |
+| `Sign-in … failed. The certificate is not registered at the app` | Das Zertifikat des Rechners ist in der App nicht hochgeladen |
 | `address list '…' not found or empty` | Name der Adressliste prüfen |
 | `The list of served mailboxes is damaged` | `served-mailboxes.json` aus einer Sicherung zurückholen |
 
@@ -87,4 +94,11 @@ Am einfachsten **Connection > Register app**, als Administrator: Ist das Zertifi
 
 **Kann ich eigene Kontakte in denselben Ordner legen?** Ja, das Skript fasst sie nie an. Übersichtlicher ist ein eigener Ordner.
 
-**Wie werde ich alles wieder los?** Für jedes Profil `.\Sync-GalContacts.ps1 -RemoveProfile <Name>`, dann `.\Install-GalSyncTask.ps1 -Remove`, dann die App in Entra löschen. Diese Reihenfolge einhalten: Ohne App kann das Skript nicht mehr aufräumen.
+**Wie werde ich alles wieder los?** In dieser Reihenfolge, denn ohne App kann das Skript nicht mehr aufräumen:
+
+1. Für jedes Profil `.\Sync-GalContacts.ps1 -RemoveProfile <Name>`. Das Profil muss dafür noch in der Konfiguration stehen.
+2. `.\Install-GalSyncTask.ps1 -Remove`.
+3. In Entra die App `GalContactSync` löschen (App-Registrierungen). Damit verschwinden ihre Berechtigungen und die Rolle `Global Reader`.
+4. Bei der Begrenzung auf eine Gruppe in Exchange Online PowerShell: die Rollenzuweisung, den Verwaltungsbereich und den Dienstprinzipal entfernen, die du mit den drei Befehlen der README angelegt hast.
+5. Auf dem Rechner das Zertifikat `CN=GalContactSync` löschen (`certlm.msc`, Eigene Zertifikate), dann den Protokollordner und den Ordner des Werkzeugs.
+6. Wer „Register app“ benutzt hat: Unter Unternehmensanwendungen bleibt die Zustimmung für „Microsoft Graph Command Line Tools“; sie lässt sich dort entfernen.

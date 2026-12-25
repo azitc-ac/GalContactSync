@@ -70,6 +70,10 @@ try {
     Picture '1-connection'
     $ui.Organization.Text = 'contoso.onmicrosoft.com'; $ui.TenantId.Text = 't'; $ui.ClientId.Text = 'c'; $ui.CertificateThumbprint.Text = 'AB CD 12'
     Check 'thumbprint without blanks' ($app.Config.CertificateThumbprint -eq 'ABCD12')
+    Check 'connection says what does not look right' ($ui.ConnectionHint.Text -match 'Tenant ID does not look like a GUID' -and $ui.ConnectionHint.Text -match 'Application \(client\) ID' -and $ui.ConnectionHint.Text -match 'has 6 characters; expected are 40')
+    $ui.TenantId.Text = '11111111-2222-3333-4444-555555555555'; $ui.ClientId.Text = '66666666-7777-8888-9999-000000000000'; $ui.CertificateThumbprint.Text = '0123456789ABCDEF0123456789ABCDEF01234567'
+    Check 'well-formed connection has no remark' ($ui.ConnectionHint.Text -eq '')
+    $ui.TenantId.Text = 't'; $ui.ClientId.Text = 'c'; $ui.CertificateThumbprint.Text = 'AB CD 12'
 
     $people = foreach ($x in @('Anna Albers', 'Contoso', 'IT'), @('Bert Brandt', 'Contoso', 'Sales'), @('Carla Conrad', 'Contoso', 'Sales'), @('Dirk Dorn', 'TailspinToys', 'Sales'), @('Eva Ernst', 'TailspinToys', 'Support'), @('Franz Frei', 'Fabrikam', 'IT')) {
         $a = $x[0].Split(' ')[0].ToLower() + '@contoso.com'

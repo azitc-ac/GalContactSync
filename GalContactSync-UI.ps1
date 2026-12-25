@@ -124,6 +124,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
           <TextBlock Style="{StaticResource H}" Text="Application (client) ID"/><TextBox x:Name="ClientId"/>
           <TextBlock Style="{StaticResource H}" Text="Certificate thumbprint"/><ComboBox x:Name="CertificateThumbprint" IsEditable="True"/>
           <TextBlock x:Name="CertHint" Style="{StaticResource Hint}"/>
+          <TextBlock x:Name="ConnectionHint" Style="{StaticResource Hint}" Foreground="#B42318" TextWrapping="Wrap"/>
           <Button x:Name="Load" Style="{StaticResource Main}" Content="Load people" HorizontalAlignment="Left" Margin="0,18,0,0"/>
           <TextBlock Style="{StaticResource Hint}" Text="Reads names, companies and departments from Exchange Online so that groups can be checked here. Changes nothing."/>
         </StackPanel></ScrollViewer>
@@ -386,7 +387,12 @@ function Show-UiConnection {
     foreach ($k in 'Organization', 'TenantId', 'ClientId', 'CertificateThumbprint') { $ui[$k].Text = "$($app.Config[$k])" }
     $app.Filling = $false; Update-UiCertHint
 }
+function Update-UiConnectionHint {
+    # Says at the fields what does not look right; saving stays possible.
+    $ui.ConnectionHint.Text = @(Test-GalConnectionFormat @{ TenantId = $app.Config.TenantId; ClientId = $app.Config.ClientId; CertificateThumbprint = $app.Config.CertificateThumbprint; Organization = $app.Config.Organization }) -join ' '
+}
 function Update-UiCertHint {
+    Update-UiConnectionHint
     $t = "$($ui.CertificateThumbprint.Text)".Trim(); $c = @($app.Certificates | Where-Object Thumbprint -EQ $t)
     $ui.CertHint.Text = if ($c.Count) { $c[0].Text } elseif ($t) { 'Not found on this computer.' } else { 'Choose a certificate of this computer or paste the thumbprint.' }
 }
@@ -425,7 +431,8 @@ function Start-UiLoad {
             param($Functions, $Config, $MailGroups)
             $ErrorActionPreference = 'Stop'; . $Functions
             Import-Module ExchangeOnlineManagement -MinimumVersion 3.6.0
-            Connect-ExchangeOnline -AppId $Config.ClientId -CertificateThumbprint $Config.CertificateThumbprint -Organization $Config.Organization -ShowBanner:$false
+            try { Connect-ExchangeOnline -AppId $Config.ClientId -CertificateThumbprint $Config.CertificateThumbprint -Organization $Config.Organization -ShowBanner:$false }
+            catch { throw "Sign-in to Exchange Online failed. $(Format-GalError $_.Exception.Message)" }
             try {
                 $fields = @('DisplayName', 'PrimarySmtpAddress', 'EmailAddresses', 'ExternalDirectoryObjectId', 'RecipientTypeDetails', 'HiddenFromAddressListsEnabled', 'AddressListMembership') + @($script:GalRuleFields.Values)
                 $people = @(Get-Recipient -ResultSize Unlimited -WarningAction SilentlyContinue | Select-Object $fields)
@@ -657,7 +664,7 @@ $ui.MemberSearch.AddHandler([Windows.Controls.Primitives.TextBoxBase]::TextChang
 $ui.MemberSearch.Add_DropDownClosed({ if ("$($ui.MemberSearch.SelectedItem)" -match '<([^>]+)>$') { Add-UiMember $Matches[1] } })
 $ui.MemberSearch.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return') { if ("$($ui.MemberSearch.Text)" -match '<([^>]+)>$') { Add-UiMember $Matches[1] } else { Add-UiMember $ui.MemberSearch.Text } } })
 
-foreach ($k in 'Organization', 'TenantId', 'ClientId') { $ui[$k].Tag = $k; $ui[$k].Add_TextChanged({ if (-not $app.Filling) { $app.Config[$this.Tag] = $this.Text.Trim(); Set-UiDirty } }) }
+foreach ($k in 'Organization', 'TenantId', 'ClientId') { $ui[$k].Tag = $k; $ui[$k].Add_TextChanged({ if (-not $app.Filling) { $app.Config[$this.Tag] = $this.Text.Trim(); Set-UiDirty; Update-UiConnectionHint } }) }
 $comboText.AddValueChanged($ui.CertificateThumbprint, [EventHandler] { if (-not $app.Filling) { $app.Config.CertificateThumbprint = $ui.CertificateThumbprint.Text -replace '[^0-9A-Fa-f]'; Set-UiDirty; Update-UiCertHint } })
 $ui.Register.Add_Click({ Start-UiRegister }); $ui.RegisterCancel.Add_Click({ Undo-UiRegister })
 $ui.CodeOpen.Add_Click({ [Windows.Clipboard]::SetText($ui.Code.Text); Start-Process $app.CodeUri })
