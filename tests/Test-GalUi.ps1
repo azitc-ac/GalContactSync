@@ -32,6 +32,11 @@ if ($Mutate) {
         , @('without administrator rights the schedule cannot be changed', '$ui[$b].IsEnabled = $app.Admin }', '$ui[$b].IsEnabled = $true }')
         , @('schedule of another configuration is noticed', 'if ($s.ConfigPath -and $s.ConfigPath -ne', 'if ($false -and $s.ConfigPath -ne')
         , @('problems are listed first', 'Sort-Object { $_.Status -eq ''OK'' }, Mailbox', 'Sort-Object Mailbox')
+        , @('refused group name is not saved', 'if ($problem) { Set-UiStatus "Not saved. $problem" Error; return $false }', '')
+        , @('entry that is not an address gets an answer', '{ Set-UiStatus "''$a'' is not an address', '{ return; Set-UiStatus "''$a'' is not an address')
+        , @('folder path is saved the way the run uses it', '| ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ''\'' }', ') -join ''\'' }')
+        , @('wrong value in the file is reported when it is read', 'catch { $app.LoadProblem = $_.Exception.Message }', 'catch { if ($_.Exception.Message -match ''unknown setting'') { $app.LoadProblem = $_.Exception.Message } }')
+        , @('file that cannot be read is not overwritten', 'if ($app.Unreadable) { Set-UiStatus "Not saved.', 'if ($false) { Set-UiStatus "Not saved.')
     )
     $text = [IO.File]::ReadAllText($Script); $made = [Collections.Generic.List[string]]::new()
     try {
@@ -180,7 +185,7 @@ try {
 
     $app.Admin = $true; Click $ui.RunsRefresh
     Check 'administrator can create a schedule' ($ui.ScheduleSave.IsEnabled -and $ui.ScheduleSave.Content -eq 'Create schedule' -and $ui.Elevate.Visibility -eq 'Collapsed' -and -not $ui.ScheduleRemove.IsEnabled)
-    $script:saved = 0; function Save-Ui { $script:saved++; $true }
+    $realSave = ${function:Save-Ui}; $script:saved = 0; function Save-Ui { $script:saved++; $true }
     $script:shell = $null; $ui.ScheduleTime.Text = '25:00'; Click $ui.ScheduleSave
     Check 'wrong time is refused' (-not $script:shell -and $ui.Status.Text -match '02:00')
     $ui.ScheduleTime.Text = '03:30'; $app.Dirty = $true; Click $ui.ScheduleSave
@@ -205,9 +210,26 @@ try {
     Click $ui.RuleAdd; (All $ui.GroupRules ([Windows.Controls.ComboBox]))[-1].Text = 'Contoso'
     $fixed = @((Get-UiConfigToSave).Groups | Where-Object { $_.Name -eq 'Fixed only' })[0]
     Check 'a rule with a value is saved' (@($fixed.Rules).Count -eq 1 -and $fixed.Rules[0].Company -eq 'Contoso')
+    # ---- input the window refuses
+    $ui.GroupName.Text = ''; $done = & $realSave
+    Check 'refused group name is not saved' (-not $done -and $ui.Status.Text -eq 'Not saved. A group needs a name.')
+    $ui.GroupName.Text = 'Fixed only'
+    Set-UiStatus ''; Add-UiMember 'no-at-sign'
+    Check 'entry that is not an address gets an answer' ($ui.Status.Text -match "^'no-at-sign' is not an address")
+    $app.Config.Profiles = @([ordered]@{ Name = 'Path'; Recipients = @('Fixed only'); Contacts = @('Fixed only'); TargetFolder = [ordered]@{ Below = 'Contacts'; Path = '\Company\\ Sub \' } })
+    Check 'folder path is saved the way the run uses it' ((Get-UiConfigToSave).Profiles[0].TargetFolder.Path -eq 'Company\Sub')
+
+    # ---- files that are wrong
     [IO.File]::WriteAllText($tmp, "@{ TenantId='t'; ClientId='c'; CertificateThumbprint='AB'; Organization='o'; SaftyMinRatio = 0.5 }")
     Read-UiConfig
     Check 'misspelled setting is reported when the file is read' ($app.LoadProblem -match "unknown setting 'SaftyMinRatio'")
+    [IO.File]::WriteAllText($tmp, "@{ TenantId='t'; ClientId='c'; CertificateThumbprint='AB'; Organization='o'; Groups=@(@{ Name='A'; All=`$true }); Profiles=@(@{ Name='P'; Recipients='A'; Contacts='A'; TargetFolder=@{ Below='Contacts' }; DeleteMissing='no' }) }")
+    Read-UiConfig
+    Check 'wrong value in the file is reported when it is read' ($app.LoadProblem -match 'DeleteMissing must be')
+    $brokenText = "@{`n TenantId='t'`n ClientId='c'"; [IO.File]::WriteAllText($tmp, $brokenText)
+    Read-UiConfig; $done = & $realSave
+    Check 'file that cannot be read names the line' ($app.Unreadable -and $app.LoadProblem -match '^line \d+: ')
+    Check 'file that cannot be read is not overwritten' (-not $done -and $ui.Status.Text -match 'cannot be read' -and [IO.File]::ReadAllText($tmp) -eq $brokenText)
 } catch { Check "no error: $($_.Exception.Message) $($_.ScriptStackTrace)" $false }
 finally { Remove-Item $tmp, "$tmp.bak" -ErrorAction SilentlyContinue; if ($logs) { Remove-Item $logs -Recurse -Force } }
 "  $pass passed, $fail failed"

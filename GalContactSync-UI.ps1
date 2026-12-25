@@ -184,12 +184,21 @@ $app = @{ Config = $null; Directory = $null; MemberIds = @{}; Dirty = $false; Fi
 #region ------------------------------------------------------------ model
 function Read-UiConfig {
     $app.Config = [ordered]@{ TenantId = ''; ClientId = ''; CertificateThumbprint = ''; Organization = ''; Groups = @(); Profiles = @() }
+    $app.LoadProblem = ''; $app.Unreadable = $false
     if (Test-Path -LiteralPath $ConfigPath) {
-        $raw = Import-PowerShellDataFile -LiteralPath $ConfigPath
-        foreach ($k in $raw.Keys | Sort-Object) { $app.Config[$k] = $raw[$k] }
-        # A misspelled setting would be shown with its default; the window says so when it opens.
-        $app.LoadProblem = ''
-        try { $null = Read-GalConfig $ConfigPath } catch { if ($_.Exception.Message -match 'unknown setting') { $app.LoadProblem = $_.Exception.Message } }
+        $raw = $null
+        try { $raw = Import-PowerShellDataFile -LiteralPath $ConfigPath }
+        catch {
+            # A file that cannot be read stays as it is: the window opens empty, says where the file breaks and does not save.
+            $broken = $null; $null = [Management.Automation.Language.Parser]::ParseFile($ConfigPath, [ref]$null, [ref]$broken)
+            $app.Unreadable = $true
+            $app.LoadProblem = if ($broken) { "line $($broken[0].Extent.StartLineNumber): $($broken[0].Message)" } else { $_.Exception.Message }
+        }
+        if ($raw) {
+            foreach ($k in $raw.Keys | Sort-Object) { $app.Config[$k] = $raw[$k] }
+            # A misspelled setting or a wrong value would be shown with a default; the window says so when it opens.
+            try { $null = Read-GalConfig $ConfigPath } catch { $app.LoadProblem = $_.Exception.Message }
+        }
     }
     $app.Config.Groups = @($app.Config.Groups | Where-Object { $_ } | ForEach-Object {
             $g = [ordered]@{ Name = $_.Name; All = [bool]$_.All }
@@ -218,7 +227,10 @@ function Get-UiConfigToSave {
             foreach ($k in 'Rules', 'Members', 'MembersOf', 'AddressLists') { if (-not $_.All -and @($own[$k]).Count) { $g[$k] = @($own[$k]) } }
             if ($_.Exclude.Count) { $g.Exclude = $_.Exclude }
             $g })
-    $c.Profiles = @($app.Config.Profiles | ForEach-Object { $p = [ordered]@{}; foreach ($k in $_.Keys) { if ($k -ne 'Category' -or $_[$k]) { $p[$k] = $_[$k] } }; $p })
+    $c.Profiles = @($app.Config.Profiles | ForEach-Object { $p = [ordered]@{}; foreach ($k in $_.Keys) { if ($k -ne 'Category' -or $_[$k]) { $p[$k] = $_[$k] } }
+            # The file gets the folder path the way the run uses it: without empty levels.
+            $p.TargetFolder = [ordered]@{ Below = $p.TargetFolder.Below; Path = @("$($p.TargetFolder.Path)".Split('\') | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join '\' }
+            $p })
     return $c
 }
 
@@ -405,7 +417,16 @@ function Confirm-Ui([string]$Text, [string]$Buttons = 'YesNo') {
 #endregion
 
 #region ------------------------------------------------------------ actions
+function Get-UiGroupNameProblem($Group, [string]$New) {
+    if (-not $New) { 'A group needs a name.' }
+    elseif (@($app.Config.Groups | Where-Object { $_ -ne $Group -and $_.Name -eq $New }).Count) { "There is already a group '$New'." }
+}
+
 function Save-Ui {
+    if ($app.Unreadable) { Set-UiStatus "Not saved. $ConfigPath cannot be read ($($app.LoadProblem)). Correct the file or move it away, then open the window again." Error; return $false }
+    # A name the window refused is still in the field; saving would keep the old name without saying so.
+    $g = Get-UiGroup; $problem = if ($g) { Get-UiGroupNameProblem $g $ui.GroupName.Text.Trim() }
+    if ($problem) { Set-UiStatus "Not saved. $problem" Error; return $false }
     try {
         Save-GalConfig $ConfigPath (Get-UiConfigToSave)
         $app.SavedProfiles = @($app.Config.Profiles | ForEach-Object { $_.Name }); $app.Dirty = $false; Show-UiProfile
@@ -608,7 +629,8 @@ function Remove-UiProfileEntry([string]$Name) {
 
 function New-UiName([string]$Base, [string[]]$Used) { $n = $Base; $i = 1; while ($n -in $Used) { $n = "$Base $((++$i))" }; $n }
 function Add-UiMember([string]$Address) {
-    $g = Get-UiGroup; $a = $Address.Trim(); if (-not $g -or $a -notmatch '^[^@\s]+@[^@\s]+$') { return }
+    $g = Get-UiGroup; $a = $Address.Trim(); if (-not $g -or -not $a) { return }
+    if ($a -notmatch '^[^@\s]+@[^@\s]+$') { Set-UiStatus "'$a' is not an address like anna@contoso.com.$(if ($null -eq $app.Directory) { ' Names can be searched after "Load people".' } else { ' Pick a person from the list or enter the address.' })" Error; return }
     if ($a -notin $g.Members) { $g.Members = @($g.Members) + $a; Set-UiDirty }
     $app.Filling = $true; $ui.MemberSearch.IsDropDownOpen = $false; $ui.MemberSearch.ItemsSource = $null; $ui.MemberSearch.Text = ''; $app.Filling = $false
     Show-UiMembers; Update-UiLists; Update-UiGroupPeople
@@ -644,7 +666,7 @@ $ui.GroupDelete.Add_Click({
     })
 $ui.GroupName.Add_TextChanged({
         $g = Get-UiGroup; $new = $ui.GroupName.Text.Trim(); if ($app.Filling -or -not $g -or $new -ceq $g.Name) { return }
-        if (-not $new -or @($app.Config.Groups | Where-Object { $_ -ne $g -and $_.Name -eq $new }).Count) { Set-UiStatus $(if ($new) { "There is already a group '$new'." } else { 'A group needs a name.' }) Error; return }
+        $problem = Get-UiGroupNameProblem $g $new; if ($problem) { Set-UiStatus $problem Error; return }
         # Assignments refer to the name
         foreach ($p in $app.Config.Profiles) { foreach ($s in 'Recipients', 'Contacts') { $p[$s] = @($p[$s] | ForEach-Object { if ($_ -eq $g.Name) { $new } else { $_ } }) } }
         $g.Name = $new; Set-UiDirty; Update-UiLists
@@ -686,5 +708,7 @@ if ($app.Config.Profiles.Count) { $ui.ProfileList.SelectedIndex = 0 }
 if (-not $app.Config.TenantId) { $ui.Tabs.SelectedItem = $ui.TabConnection; Set-UiStatus 'Start here: enter the connection and load the people.' }
 elseif (-not $app.Config.Groups.Count) { $ui.Tabs.SelectedItem = $ui.TabGroups }
 else { Set-UiStatus $ConfigPath }
-if ($app.LoadProblem) { Set-UiStatus "The file has a setting this version does not know; the window shows the default instead. $($app.LoadProblem)" Error }
+if ($app.Unreadable) { Set-UiStatus "The file cannot be read, $($app.LoadProblem) The window is empty and does not save until the file is corrected or moved away." Error }
+elseif ($app.LoadProblem -match 'unknown setting') { Set-UiStatus "The file has a setting this version does not know; the window shows the default instead. $($app.LoadProblem)" Error }
+elseif ($app.LoadProblem) { Set-UiStatus "The file has a problem; the window may show a default instead of what the file says. $($app.LoadProblem)" Error }
 if (-not $NoShow) { $null = $ui.Window.ShowDialog() }

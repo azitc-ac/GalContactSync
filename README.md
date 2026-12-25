@@ -59,7 +59,7 @@ pwsh -File .\GalContactSync-UI.ps1
 - **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
 - **Preview** zeigt je Postfach, was sich ändern würde, auch vor dem Speichern. **Run now** schreibt.
 
-Das Fenster bearbeitet dieselbe Konfigurationsdatei wie das Skript und braucht Windows. Beim Speichern gehen Kommentare in der Datei verloren, die vorige Fassung bleibt als `.bak`. Nicht im Fenster: `Types`, `Fields`, `-AllowMassDelete` und die allgemeinen Einstellungen. Sie bleiben beim Speichern erhalten.
+Das Fenster bearbeitet dieselbe Konfigurationsdatei wie das Skript und braucht Windows. Beim Speichern gehen Kommentare in der Datei verloren, die vorige Fassung bleibt als `.bak`. Eine Datei mit einem Schreibfehler oder falschen Wert meldet das Fenster beim Öffnen; lässt sie sich gar nicht lesen, nennt es die Zeile, bleibt leer und speichert nicht, bis die Datei berichtigt oder weggelegt ist. Nicht im Fenster: `Types`, `Fields`, `-AllowMassDelete` und die allgemeinen Einstellungen. Sie bleiben beim Speichern erhalten.
 
 ## Aufruf
 
