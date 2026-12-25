@@ -74,6 +74,8 @@ Am einfachsten **Connection > Register app**, als Administrator: Ist das Zertifi
 | Meldung | Ursache und Abhilfe |
 |---|---|
 | `Certificate … not found in the computer or user store` | Falscher Fingerabdruck, oder das Zertifikat liegt im Speicher eines anderen Benutzers |
+| `Profile '…' is not in …` | Der Name bei `-ProfileName` oder `-RemoveProfile` steht nicht in der Konfiguration; die Meldung zählt die vorhandenen auf |
+| `The log folder '…' (LogPath) cannot be created` | Der Ordner aus `LogPath` lässt sich nicht anlegen (Laufwerk fehlt, keine Rechte) |
 | `No access to the private key of certificate …` | Das Konto darf den Schlüssel nicht lesen, siehe Einrichtung, Schritt 8 |
 | HTTP 403 bei einem Postfach | Kein Schreibrecht. Bei der Begrenzung auf eine Gruppe: Postfach ist kein direktes Mitglied, oder die Änderung ist jünger als 2 Stunden |
 | `Another run with this configuration is still active` | Der vorige Lauf arbeitet noch |

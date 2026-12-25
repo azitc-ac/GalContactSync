@@ -22,6 +22,7 @@ if ($Mutate) {
         , @('shrunken source deletes nothing', 'elseif ($plan.Delete.Count -gt $limit)', 'elseif ($false)')
         , @('DeleteMissing off keeps the contact', 'elseif ($KeepMissing) { $plan.Obsolete++ }', '')
         , @('remove profile ignores DeleteMissing off', '-eq $false -and -not $Remove)', '-eq $false)')
+        , @('file without assignments is valid, without the setting it is not', 'if (-not $c.ContainsKey(''Profiles''))', 'if ($false)')
         , @('DeleteMissing must be a boolean', 'if ($p.DeleteMissing -isnot [bool])', 'if ($false)')
         , @('PowerShell in an open folder is refused', 'foreach ($p in $Pwsh, (Split-Path $Pwsh)) {', 'foreach ($p in @()) {')
         , @('tool in an open folder is refused', 'foreach ($p in $Root, $ConfigPath,', 'foreach ($p in $ConfigPath,')
@@ -386,6 +387,27 @@ try {
     Check 'command line names the misspelled setting' ($out -match "unknown setting 'SaftyMinRatio'" -and $out -notmatch 'Complete-GalRun' -and $code -eq 1 -and @($out.Trim() -split "`n").Count -le 3)
     $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath "$bad.missing" -WhatIf 2>&1 | Out-String)
     Check 'command line names a missing configuration' ($out -match 'Configuration not found' -and $out -notmatch 'Complete-GalRun')
+    $logs = Join-Path ([IO.Path]::GetTempPath()) "galsync-$([guid]::NewGuid())"
+    [IO.File]::WriteAllText($bad, "@{ $head; LogPath = '$logs'; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }")
+    foreach ($more in @('-ProfileName', 'Nirgends'), @('-RemoveProfile', 'Nirgends')) {
+        $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad @more -WhatIf 2>&1 | Out-String); $code = $LASTEXITCODE
+        Check "command line names a profile that does not exist ($($more[0]))" ($out -match "Profile 'Nirgends' is not in" -and $out -notmatch 'Complete-GalRun' -and $code -eq 1 -and @($out.Trim() -split "`n").Count -le 3 -and -not (Test-Path $logs))
+    }
+    [IO.File]::WriteAllText($bad, "@{ $head; LogPath = '$logs'; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }".Replace("='x'", "='$('0' * 40)'"))
+    $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String); $code = $LASTEXITCODE
+    Check 'certificate that is not on the computer is named before any sign-in' ($out -match 'Certificate 0{40} not found in the computer or user store' -and $out -notmatch 'Acquiring|ExchangeOnlineManagement' -and $code -eq 1 -and (Get-Content (Get-ChildItem $logs -Filter *.json)[0].FullName -Raw) -match 'not found in the computer')
+    Remove-Item $logs -Recurse -Force -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllText($bad, "@{ $head; LogPath = '$bad\Logs'; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }")
+    $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String); $code = $LASTEXITCODE
+    Check 'command line names a log folder that cannot be created' ($out -match 'log folder' -and $out -match 'LogPath' -and $out -notmatch 'Complete-GalRun' -and $code -eq 1)
+    [IO.File]::WriteAllText($bad, "@{ $head; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }".Replace('CertificateThumbprint', 'Thumb'))
+    $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String)
+    [IO.File]::WriteAllText($bad, "@{ $head; Groups=@(@{ Name='G'; All=`$true }); Profiles=@() }")
+    Check 'file without assignments is valid, without the setting it is not' (@((Read-GalConfig $bad).Profiles).Count -eq 0 -and $(try { [IO.File]::WriteAllText($bad, "@{ $head; Groups=@(@{ Name='G'; All=`$true }) }"); $null = Read-GalConfig $bad; $false } catch { "$_" -match "'Profiles' is missing" }))
+    Check 'command line says Configuration once' ($out -match 'Configuration: ' -and $out -notmatch 'Configuration: Configuration')
+    [IO.File]::WriteAllText($bad, "@{`n TenantId = 't'`n ClientId 'c'`n}")
+    $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String)
+    Check 'command line names the line of a syntax error' ($out -match 'line 3' -and @($out.Trim() -split "`n").Count -le 3)
 } finally { Remove-Item $bad -ErrorAction SilentlyContinue }
 foreach ($s in 'Sync-GalContacts.ps1', 'Install-GalSyncTask.ps1', 'GalContactSync-UI.ps1') {
     $h = Get-Help (Join-Path $root $s)

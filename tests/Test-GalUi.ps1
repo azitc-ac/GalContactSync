@@ -20,6 +20,7 @@ if ($Mutate) {
         , @('name of a saved assignment is locked', '$ui.ProfileName.IsEnabled = -not $saved', '$ui.ProfileName.IsEnabled = $true')
         , @('run asks first', 'to see what would change.") -ne ''Yes'') { return }', 'to see what would change.") -eq ''x'') { return }')
         , @('deleting an assignment offers to remove the contacts', 'if ($a -eq ''Yes'') {', 'if ($false) {')
+        , @('assignment removed with its contacts is gone from the file too', '; if (Save-Ui) { Set-UiStatus "Contacts removed', '; if ($false) { Set-UiStatus "Contacts removed')
         , @('assignment stays if removing the contacts failed', 'if ($Code -eq 0) { Remove-UiProfileEntry', 'if ($true) { Remove-UiProfileEntry')
         , @('unsaved changes: closing asks', 'if ($app.Dirty) { $a = Confirm-Ui', 'if ($false) { $a = Confirm-Ui')
         , @('two conditions for the same field are refused', 'if ($r.Contains($new))', 'if ($false)')
@@ -139,6 +140,7 @@ try {
     Check 'assignment stays if removing the contacts failed' ($app.Config.Profiles.Count -eq 1)
     if ($script:started) { & $script:started.Done 0 }
     Check 'assignment is gone after removing the contacts' ($app.Config.Profiles.Count -eq 0)
+    Check 'assignment removed with its contacts is gone from the file too' (-not $app.Dirty -and @((Import-PowerShellDataFile $tmp).Profiles).Count -eq 0 -and $ui.Status.Text -match 'deleted and saved')
 
     # ---- registration. Nothing runs in the background here, only what would be started is recorded.
     function Start-UiShell($Title, $Text, $Script, $With, $Done, $Failed, [switch]$Keep) { $script:shell = @{ Title = $Title; With = $With; Done = $Done; Failed = $Failed; Keep = [bool]$Keep } }

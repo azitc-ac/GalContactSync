@@ -616,7 +616,7 @@ function Remove-UiProfile {
         if ($a -eq 'Yes') {
             if ($app.Dirty) { Set-UiStatus 'Please save your changes first.' Error; return }
             $app.Deleting = $p.Name
-            Start-UiSync 'Removing the contacts' @('-RemoveProfile', "`"$($p.Name)`"") $ConfigPath { param($Code) if ($Code -eq 0) { Remove-UiProfileEntry $app.Deleting } }
+            Start-UiSync 'Removing the contacts' @('-RemoveProfile', "`"$($p.Name)`"") $ConfigPath { param($Code) if ($Code -eq 0) { Remove-UiProfileEntry $app.Deleting; if (Save-Ui) { Set-UiStatus "Contacts removed, assignment '$($app.Deleting)' deleted and saved: $ConfigPath" Ok } } }
             return
         }
     }

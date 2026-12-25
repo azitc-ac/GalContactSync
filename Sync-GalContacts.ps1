@@ -47,12 +47,14 @@ $functions = Join-Path $PSScriptRoot 'GalSync-Functions.ps1'
 . $functions
 
 # A problem in the configuration is reported in one line; no run is recorded, because the log folder is not known yet.
-try { $config = Read-GalConfig $ConfigPath } catch { [Console]::Error.WriteLine("Configuration: $($_.Exception.Message)"); exit 1 }
+function Stop-GalStart([string]$Message) { [Console]::Error.WriteLine($(if ($Message -like 'Configuration*') { $Message } else { "Configuration: $Message" })); exit 1 }
+try { $config = Read-GalConfig $ConfigPath } catch { Stop-GalStart $_.Exception.Message }
 $wanted = if ($RemoveProfile) { @($RemoveProfile) } else { @($ProfileName | Where-Object { $_ }) }
-foreach ($n in $wanted) { if ($n -notin $config.Profiles.Name) { throw "Profile '$n' is not in the configuration." } }
+foreach ($n in $wanted) { if ($n -notin $config.Profiles.Name) { Stop-GalStart "Profile '$n' is not in $ConfigPath. Profiles there: $($config.Profiles.Name -join ', ')" } }
 $profiles = @($config.Profiles | Where-Object { -not $wanted.Count -or $_.Name -in $wanted })
 
-$null = New-Item -ItemType Directory -Path $config.LogPath -Force
+try { $null = New-Item -ItemType Directory -Path $config.LogPath -Force } catch { Stop-GalStart "The log folder '$($config.LogPath)' (LogPath) cannot be created. $($_.Exception.Message)" }
+if (-not (Test-Path -LiteralPath $config.LogPath -PathType Container)) { Stop-GalStart "The log folder '$($config.LogPath)' (LogPath) cannot be created." }
 $log = Join-Path $config.LogPath ("GalContactSync_{0:yyyyMMdd_HHmmss}.csv" -f (Get-Date))
 $changesLog = $log -replace '\.csv$', '_changes.csv'
 # Start and result of the run for the list in the window. Written at the start, so an interrupted run is visible too.
@@ -81,6 +83,7 @@ $state = Read-GalState $statePath
 $results = [Collections.Generic.List[object]]::new()
 $connected = $false
 try {
+    if (-not (Get-GalCertificate $config.CertificateThumbprint)) { throw "Certificate $($config.CertificateThumbprint) not found in the computer or user store." }
     Import-Module ExchangeOnlineManagement -MinimumVersion 3.6.0
     try { Connect-ExchangeOnline -AppId $config.ClientId -CertificateThumbprint $config.CertificateThumbprint -Organization $config.Organization -ShowBanner:$false }
     catch { throw "Sign-in to Exchange Online failed. $(Format-GalError $_.Exception.Message)" }

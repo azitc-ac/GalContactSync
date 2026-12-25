@@ -46,9 +46,15 @@ function Assert-GalKeys([hashtable]$Table, [string[]]$Allowed, [string[]]$Requir
 function Read-GalConfig {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { throw "Configuration not found: $Path" }
-    $c = Import-PowerShellDataFile -LiteralPath $Path
+    try { $c = Import-PowerShellDataFile -LiteralPath $Path } catch {
+        $broken = $null; $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Path).ProviderPath, [ref]$null, [ref]$broken)
+        if ($broken) { throw "$Path cannot be read, line $($broken[0].Extent.StartLineNumber): $($broken[0].Message)" }
+        throw
+    }
     Assert-GalKeys $c @('TenantId', 'ClientId', 'CertificateThumbprint', 'Organization', 'Groups', 'Profiles', 'SafetyMinRatio', 'SafetyFreeDeletes', 'MaxParallelMailboxes', 'LogPath') `
-        @('TenantId', 'ClientId', 'CertificateThumbprint', 'Organization', 'Groups', 'Profiles') 'Configuration'
+        @('TenantId', 'ClientId', 'CertificateThumbprint', 'Organization', 'Groups') 'Configuration'
+    # A file without any assignment is valid: it is what remains when the last one is deleted.
+    if (-not $c.ContainsKey('Profiles')) { throw "Configuration: setting 'Profiles' is missing." }
     if (-not $c.ContainsKey('SafetyMinRatio')) { $c.SafetyMinRatio = 0.9 }
     if (-not $c.ContainsKey('SafetyFreeDeletes')) { $c.SafetyFreeDeletes = 5 }
     if (-not $c.ContainsKey('MaxParallelMailboxes')) { $c.MaxParallelMailboxes = 8 }
