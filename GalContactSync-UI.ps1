@@ -647,8 +647,9 @@ function Restart-UiElevated {
 
 function Start-UiPreview {
     # Also shows changes that are not saved yet
+    if ($app.Unreadable) { Set-UiStatus "No preview. $ConfigPath cannot be read ($($app.LoadProblem)). Correct the file or move it away, then open the window again." Error; return }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "galsync-preview-$([guid]::NewGuid()).psd1"
-    try { Save-GalConfig $tmp (Get-UiConfigToSave) } catch { Set-UiStatus $_.Exception.Message Error; return }
+    try { Save-GalConfig $tmp (Get-UiConfigToSave) } catch { Set-UiStatus (ConvertTo-UiMessage $_.Exception.Message) Error; return }
     Start-UiSync 'Preview' @('-WhatIf') $tmp
 }
 

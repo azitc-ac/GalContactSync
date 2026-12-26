@@ -29,6 +29,7 @@ if ($Mutate) {
         , @('name of a built-in folder next to Contacts gets a hint', '-and $first -in $script:UiBuiltInFolders)', '-and $false)')
         , @('certificate list shows name and expiry, the field takes the thumbprint', ' TextSearch.TextPath="Thumbprint"', '')
         , @('blocked run names the way out, other runs do not', '$blocked = $r -and @($rows | Where-Object Status -EQ ''BLOCKED'').Count', '$blocked = $false')
+        , @('file that cannot be read gets no preview', 'if ($app.Unreadable) { Set-UiStatus "No preview.', 'if ($false) { Set-UiStatus "No preview.')
         , @('assignment stays if removing the contacts failed', 'if ($Code -eq 0) { Remove-UiProfileEntry', 'if ($true) { Remove-UiProfileEntry')
         , @('unsaved changes: closing asks', 'if ($app.Dirty) { $a = Confirm-Ui', 'if ($false) { $a = Confirm-Ui')
         , @('two conditions for the same field are refused', 'if ($r.Contains($new))', 'if ($false)')
@@ -262,7 +263,9 @@ try {
     Read-UiConfig
     Check 'wrong value in the file is reported when it is read' ($app.LoadProblem -match 'DeleteMissing must be')
     $brokenText = "@{`n TenantId='t'`n ClientId='c'"; [IO.File]::WriteAllText($tmp, $brokenText)
-    Read-UiConfig; $done = & $realSave
+    Read-UiConfig; $script:started = $null; Start-UiPreview
+    Check 'file that cannot be read gets no preview' (-not $script:started -and $ui.Status.Text -match '^No preview\..*cannot be read \(line')
+    $done = & $realSave
     Check 'file that cannot be read names the line' ($app.Unreadable -and $app.LoadProblem -match '^line \d+: ')
     Check 'file that cannot be read is not overwritten' (-not $done -and $ui.Status.Text -match 'cannot be read' -and [IO.File]::ReadAllText($tmp) -eq $brokenText)
 } catch { Check "no error: $($_.Exception.Message) $($_.ScriptStackTrace)" $false }

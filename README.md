@@ -74,7 +74,7 @@ Copy-Item GalContactSync.config.example.psd1 GalContactSync.config.psd1   # dann
 |---|---|
 | `-ConfigPath` | andere Konfigurationsdatei |
 | `-ProfileName` | nur diese Profile |
-| `-Mailbox` | nur diese Postfächer |
+| `-Mailbox` | nur diese Postfächer, genannt mit einer ihrer Adressen. Ist eines kein Empfänger des Profils, bricht der Lauf ab |
 | `-RemoveProfile` | Kontakte des Profils aus allen versorgten Postfächern entfernen; den Ordner nur, wenn das Skript ihn angelegt hat und er leer ist. Übergeordnete Ordner aus `Path` bleiben |
 | `-AllowMassDelete` | Sicherheitsbremse für diesen Lauf aufheben |
 | `-WhatIf` | Vorschau je Postfach, mit den Namen der Kontakte, die angelegt, geändert oder gelöscht würden |

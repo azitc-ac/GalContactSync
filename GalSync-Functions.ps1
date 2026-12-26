@@ -555,6 +555,12 @@ function Test-GalMember($Recipient, [string[]]$Members) {
     return $false
 }
 
+function Resolve-GalAddress($Directory, [string]$Address) {
+    # Any address of a mailbox -> its primary address, so a mailbox can be named the way people know it.
+    $hit = @($Directory | Where-Object { Test-GalMember $_ @($Address) })
+    if ($hit.Count -eq 1) { "$($hit[0].PrimarySmtpAddress)" } else { $Address }
+}
+
 function Get-GalGroupMembers {
     # Members of a mail group including nested groups. Works for distribution groups, security groups and dynamic Entra groups.
     param([Parameter(Mandatory)][string]$Address)

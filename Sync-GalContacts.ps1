@@ -118,6 +118,7 @@ try {
             } else { $former = $f.Ids }
         }
         if ($Mailbox) {
+            $Mailbox = @($Mailbox | ForEach-Object { Resolve-GalAddress $directory $_ })
             $unknown = @($Mailbox | Where-Object { $m = $_; -not @($targets | Where-Object { $address[$_] -eq $m }).Count })
             if ($unknown.Count) { throw "Not a recipient of profile '$($p.Name)': $($unknown -join ', ')" }
             $targets = @($targets | Where-Object { $address[$_] -in $Mailbox })

@@ -29,6 +29,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $name = 'GalContactSync'
+# One line says why nothing was set up.
+trap { [Console]::Error.WriteLine("Not set up. $($_.Exception.Message)"); exit 1 }
 . (Join-Path $PSScriptRoot 'GalSync-Functions.ps1')
 
 if ($Remove) {
