@@ -53,7 +53,7 @@ Würden auf einmal ungewöhnlich viele Kontakte verschwinden, löscht das Skript
 
 1. `.\Sync-GalContacts.ps1 -WhatIf` starten und prüfen, wer fehlt. Die Vorschau nennt unter jedem Postfach die Namen: `+` neu, `~` geändert (mit Feld, altem und neuem Wert), `-` wird gelöscht, `!` von der Bremse zurückgehalten. Ab 20 Namen steht der Rest in der Datei `…_changes.csv`.
 2. Meist ist eine Regel zu eng oder ein Attribut wurde umbenannt, etwa die Firma. Dann die Gruppe berichtigen.
-3. Ist der Rückgang echt, einmal mit `-AllowMassDelete` starten.
+3. Ist der Rückgang echt, einmal mit `-AllowMassDelete` starten. Das Fenster zeigt den Befehl beim angehaltenen Lauf unter **Schedule and runs**; einen Knopf dafür gibt es mit Absicht nicht.
 
 Ist die Quelle ganz leer, greift die Bremse immer.
 

@@ -54,10 +54,10 @@ Es zählen nur direkte Mitglieder der Gruppe. Änderungen wirken nach 30 Minuten
 pwsh -File .\GalContactSync-UI.ps1
 ```
 
-- **Connection:** „Register app“ legt die App samt Zertifikat und Berechtigungen an und füllt die Felder aus. Dann „Load people“, das liest nur.
+- **Connection:** „Register app“ legt die App samt Zertifikat und Berechtigungen an und füllt die Felder aus. Die Zertifikatsliste nennt je Zertifikat Antragsteller, Ablaufdatum und Speicher. Dann „Load people“, das liest nur.
 - **Groups:** Gruppen anlegen, fest oder nach Regel. Rechts steht sofort, wer gerade dazugehört.
 - **Who gets what:** Empfängergruppen, Kontaktgruppen und Ordner wählen. Ein Satz fasst zusammen, wie viele Postfächer wie viele Kontakte bekommen.
-- **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. „Log folder“ legt fest, wohin die Läufe schreiben (`LogPath`). Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
+- **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. „Log folder“ legt fest, wohin die Läufe schreiben (`LogPath`); beim Umstellen nimmt das Fenster die Liste der versorgten Postfächer in den neuen Ordner mit. Hat die Sicherheitsbremse einen Lauf angehalten, steht dort der Befehl, der sie für einen Lauf aufhebt. Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
 - **Preview** zeigt je Postfach, was sich ändern würde, auch vor dem Speichern: den Zielordner, die Namen und bei geänderten Kontakten das Feld mit altem und neuem Wert. **Run now** schreibt.
 
 Das Fenster bearbeitet dieselbe Konfigurationsdatei wie das Skript und braucht Windows. Beim Speichern gehen Kommentare in der Datei verloren, die vorige Fassung bleibt als `.bak`. Eine Datei mit einem Schreibfehler oder falschen Wert meldet das Fenster beim Öffnen; lässt sie sich gar nicht lesen, nennt es die Zeile, bleibt leer und speichert nicht, bis die Datei berichtigt oder weggelegt ist. Nicht im Fenster: `Types`, `Fields`, `-AllowMassDelete` und die allgemeinen Einstellungen. Sie bleiben beim Speichern erhalten.

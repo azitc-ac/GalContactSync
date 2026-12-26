@@ -23,6 +23,12 @@ if ($Mutate) {
         , @('assignment removed with its contacts is gone from the file too', '; if (Save-Ui) { Set-UiStatus "Contacts removed', '; if ($false) { Set-UiStatus "Contacts removed')
         , @('preview is the highlighted button, not run', '<Button x:Name="Preview" Style="{StaticResource Main}"', '<Button x:Name="Preview"')
         , @('log folder can be set in the window, empty leaves it out of the file', 'if ($t) { $app.Config.LogPath = $t }', 'if ($false) { $app.Config.LogPath = $t }')
+        , @('changed log folder takes the list of served mailboxes along', 'Copy-Item -LiteralPath $old -Destination $new; $true', '$true')
+        , @('refused configuration copies nothing and speaks of the log folder', '"Not saved. $(ConvertTo-UiMessage $_.Exception.Message)"', '"Not saved. $($_.Exception.Message)"')
+        , @('messages use the words of the window', '$m = $m -replace $pair[0], $pair[1]', '')
+        , @('name of a built-in folder next to Contacts gets a hint', '-and $first -in $script:UiBuiltInFolders)', '-and $false)')
+        , @('certificate list shows name and expiry, the field takes the thumbprint', ' TextSearch.TextPath="Thumbprint"', '')
+        , @('blocked run names the way out, other runs do not', '$blocked = $r -and @($rows | Where-Object Status -EQ ''BLOCKED'').Count', '$blocked = $false')
         , @('assignment stays if removing the contacts failed', 'if ($Code -eq 0) { Remove-UiProfileEntry', 'if ($true) { Remove-UiProfileEntry')
         , @('unsaved changes: closing asks', 'if ($app.Dirty) { $a = Confirm-Ui', 'if ($false) { $a = Confirm-Ui')
         , @('two conditions for the same field are refused', 'if ($r.Contains($new))', 'if ($false)')
@@ -130,6 +136,22 @@ try {
     $before = [IO.File]::ReadAllText($tmp); Read-UiConfig; Show-UiAll; Click $ui.Save
     Check 'open and save changes nothing' ([IO.File]::ReadAllText($tmp) -ceq $before)
 
+    $la = Join-Path ([IO.Path]::GetTempPath()) "galui-$([guid]::NewGuid())"; $lb = "$la-b"; $null = New-Item -ItemType Directory $la; [IO.File]::WriteAllText("$la\served-mailboxes.json", '{}')
+    $app.SavedLogPath = $la; $ui.LogPath.Text = $lb; $done = Save-Ui
+    Check 'changed log folder takes the list of served mailboxes along' ($done -and (Test-Path "$lb\served-mailboxes.json") -and $ui.Status.Text -match 'copied to the new log folder')
+    $ui.LogPath.Text = 'logs'; $done = Save-Ui
+    Check 'refused configuration copies nothing and speaks of the log folder' (-not $done -and $ui.Status.Text -match "^Not saved\. Log folder 'logs' must be" -and -not (Test-Path (Join-Path (Get-Location) 'logs')))
+    $ui.LogPath.Text = ''; $app.SavedLogPath = Get-UiLogPath; $null = Save-Ui; Remove-Item $la, $lb -Recurse -Force -ErrorAction SilentlyContinue
+    Check 'messages use the words of the window' ((ConvertTo-UiMessage "Profile 'A': setting 'Recipients' is missing.") -eq "Assignment 'A': choose at least one group under ""These people get contacts""." -and (ConvertTo-UiMessage "Group 'G': set All, Members, MembersOf, AddressLists or Rules.") -match '^Group ''G'': choose "Everybody" or fill in' -and (ConvertTo-UiMessage "Configuration: setting 'Organization' is missing.") -match 'field "Tenant" is empty' -and (ConvertTo-UiMessage "TargetFolder: Path is required when Below is 'Mailbox'.") -match '^"Next to Contacts" needs a folder name' -and (ConvertTo-UiMessage "Group 'G', Rules: setting 'Department' is missing.") -match "^Group 'G': a rule has the field Department without a value")
+    $ui.FolderBelow.SelectedIndex = @($ui.FolderBelow.Items | ForEach-Object Tag).IndexOf('Mailbox'); $ui.FolderPath.Text = 'Inbox\Firma'; $hint = $ui.FolderHint.Text
+    $ui.FolderPath.Text = 'Firma'; $other = $ui.FolderHint.Text; $ui.FolderBelow.SelectedIndex = @($ui.FolderBelow.Items | ForEach-Object Tag).IndexOf('Contacts'); $ui.FolderPath.Text = 'Firmenkontakte'; $null = Save-Ui
+    Check 'name of a built-in folder next to Contacts gets a hint' ($hint -match "already has a folder 'Inbox'" -and $other -notmatch 'already has')
+    $realCerts = ${function:Get-UiCertificates}
+    function Get-UiCertificates { foreach ($s in 'computer', 'user') { [pscustomobject]@{ Thumbprint = 'AB' * 20; Text = "CN=GalContactSync, valid until 2027-05-01, $s store" } }; [pscustomobject]@{ Thumbprint = 'CD' * 20; Text = 'CN=Other, valid until 2027-06-01, user store' } }
+    $was = $app.Config.CertificateThumbprint; Show-UiConnection; $items = @($ui.CertificateThumbprint.Items); $ui.CertificateThumbprint.SelectedIndex = 1
+    Check 'certificate list shows name and expiry, the field takes the thumbprint' ($items.Count -eq 2 -and $items[0].Text -match 'CN=GalContactSync, valid until 2027-05-01' -and $ui.CertificateThumbprint.Text -eq ('CD' * 20))
+    ${function:Get-UiCertificates} = $realCerts; $ui.CertificateThumbprint.SelectedIndex = -1; $app.Config.CertificateThumbprint = $was; Show-UiConnection; $null = Save-Ui
+
     $ui.ProfileList.SelectedIndex = 0; $script:answer = 'No'; Click $ui.Run
     Check 'run asks first' (-not $script:started)
     $ui.LogPath.Text = ' D:\Logs\GalSync '; $with = (Get-UiConfigToSave).LogPath; $ui.LogPath.Text = ''; $without = (Get-UiConfigToSave).Contains('LogPath'); $app.Dirty = $false
@@ -208,6 +230,12 @@ try {
     Check 'schedule can be removed' ($script:shell.With[1].Remove)
     $script:task.ConfigPath = 'D:\other.psd1'; Click $ui.RunsRefresh
     Check 'schedule of another configuration is noticed' ($ui.ScheduleHint.Text -match 'other.psd1')
+    $keep = $app.Runs; $list = $ui.RunList.ItemsSource
+    $app.Runs = @([pscustomobject]@{ Name = 'b'; Text = 'blocked'; Rows = @([pscustomobject]@{ Mailbox = 'anna@contoso.com'; Status = 'BLOCKED' }) }, [pscustomobject]@{ Name = 'o'; Text = 'ok'; Rows = @([pscustomobject]@{ Mailbox = 'anna@contoso.com'; Status = 'OK' }) })
+    $ui.RunList.ItemsSource = [object[]]@((New-UiRow 'b' ''), (New-UiRow 'o' '')); $ui.RunList.SelectedIndex = 0; Show-UiRun; $hint = $ui.RunHint.Text; $shown = $ui.RunHint.Visibility
+    $ui.RunList.SelectedIndex = 1; Show-UiRun
+    Check 'blocked run names the way out, other runs do not' ($hint -match '-AllowMassDelete' -and $hint.Contains($tmp) -and "$shown" -eq 'Visible' -and "$($ui.RunHint.Visibility)" -eq 'Collapsed')
+    $app.Runs = $keep; $ui.RunList.ItemsSource = $list
 
     # ---- new group with fixed people only, file with a misspelled setting
     $ui.Tabs.SelectedItem = $ui.TabGroups

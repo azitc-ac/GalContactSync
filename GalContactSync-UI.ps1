@@ -122,7 +122,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
           <TextBlock Style="{StaticResource H}" Text="Tenant (for example contoso.onmicrosoft.com)"/><TextBox x:Name="Organization"/>
           <TextBlock Style="{StaticResource H}" Text="Tenant ID"/><TextBox x:Name="TenantId"/>
           <TextBlock Style="{StaticResource H}" Text="Application (client) ID"/><TextBox x:Name="ClientId"/>
-          <TextBlock Style="{StaticResource H}" Text="Certificate thumbprint"/><ComboBox x:Name="CertificateThumbprint" IsEditable="True"/>
+          <TextBlock Style="{StaticResource H}" Text="Certificate thumbprint"/><ComboBox x:Name="CertificateThumbprint" IsEditable="True" TextSearch.TextPath="Thumbprint"><ComboBox.ItemTemplate><DataTemplate><StackPanel Margin="0,2"><TextBlock Text="{Binding Text}"/><TextBlock Text="{Binding Thumbprint}" Foreground="#667085" FontSize="11.5"/></StackPanel></DataTemplate></ComboBox.ItemTemplate></ComboBox>
           <TextBlock x:Name="CertHint" Style="{StaticResource Hint}"/>
           <TextBlock x:Name="ConnectionHint" Style="{StaticResource Hint}" Foreground="#B42318" TextWrapping="Wrap"/>
           <Button x:Name="Load" Style="{StaticResource Main}" Content="Load people" HorizontalAlignment="Left" Margin="0,18,0,0"/>
@@ -153,6 +153,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
             </DockPanel>
             <DockPanel Grid.Column="1">
               <TextBlock x:Name="RunText" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+              <TextBox x:Name="RunHint" DockPanel.Dock="Top" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="#8A5A00" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
               <DataGrid x:Name="RunRows" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E5E8ED" BorderBrush="#D5D9E0" Background="White" MinRowHeight="28">
                 <DataGrid.Columns>
                   <DataGridTextColumn Header="Mailbox" Binding="{Binding Mailbox}" Width="2*" MinWidth="170"/><DataGridTextColumn Header="Assignment" Binding="{Binding Profile}" Width="*" MinWidth="100"/>
@@ -219,6 +220,12 @@ function Read-UiConfig {
     $app.SavedProfiles = @($app.Config.Profiles | ForEach-Object { $_.Name }); $app.Dirty = $false
 }
 
+function Get-UiLogPath { if ($app.Config.LogPath) { "$($app.Config.LogPath)" } else { Join-Path $env:ProgramData 'GalContactSync\Logs' } }
+function Test-UiConfig([Collections.IDictionary]$Config) {
+    # Checks what would be saved without touching the file, so nothing is copied for a configuration that is refused.
+    $probe = Join-Path ([IO.Path]::GetTempPath()) "galsync-check-$([guid]::NewGuid()).psd1"
+    try { [IO.File]::WriteAllText($probe, (ConvertTo-GalConfigText $Config)); Read-GalConfig $probe } finally { Remove-Item -LiteralPath $probe -ErrorAction SilentlyContinue }
+}
 function Get-UiConfigToSave {
     # Empty settings are left out so that the file stays readable.
     $c = [ordered]@{}
@@ -295,10 +302,14 @@ function Update-UiGroupPeople {
     } catch { $ui.GroupCount.Text = 'Cannot be checked'; $ui.GroupCountHint.Text = $_.Exception.Message; $ui.GroupPeople.ItemsSource = $null }
 }
 
+$script:UiBuiltInFolders = 'Inbox', 'Contacts', 'Calendar', 'Drafts', 'Sent Items', 'Deleted Items', 'Tasks', 'Notes', 'Outbox', 'Junk Email', 'Archive',
+    'Posteingang', 'Kontakte', 'Kalender', 'Entwürfe', 'Gesendete Elemente', 'Gelöschte Elemente', 'Aufgaben', 'Notizen', 'Postausgang', 'Junk-E-Mail', 'Archiv'
 function Update-UiSentence {
     $p = Get-UiProfile; if (-not $p) { return }
     $path = "$($p.TargetFolder.Path)".Trim('\'); $folder = if ($p.TargetFolder.Below -eq 'Mailbox') { $path } elseif ($path) { "Contacts\$path" } else { 'Contacts' }
-    $ui.FolderHint.Text = if ($path) { "The folder is created if it does not exist. Several levels: Company\Germany. After a change the contacts move." }
+    $first = "$path".Split('\')[0].Trim()
+    $ui.FolderHint.Text = if ($p.TargetFolder.Below -eq 'Mailbox' -and $first -in $script:UiBuiltInFolders) { "Every mailbox already has a folder '$first' of its own. Choose another name." }
+    elseif ($path) { "The folder is created if it does not exist. Several levels: Company\Germany. After a change the contacts move." }
     elseif ($p.TargetFolder.Below -eq 'Mailbox') { 'Please enter a folder name.' } else { 'Empty: directly in the built-in Contacts folder.' }
     if (-not $p.Recipients.Count -or -not $p.Contacts.Count) { $ui.ProfileSentence.Text = 'Choose at least one group on each side.'; return }
     if ($null -eq $app.Directory) { $ui.ProfileSentence.Text = "$($p.Recipients -join ', ') get the contacts of $($p.Contacts -join ', ') in the folder $folder."; return }
@@ -394,13 +405,16 @@ function Show-UiGroup {
     Show-UiRules; Show-UiMembers; Update-UiGroupPeople; $app.Filling = $false
 }
 
-function Show-UiConnection {
-    $app.Filling = $true
-    $found = foreach ($place in 'LocalMachine', 'CurrentUser') {
+function Get-UiCertificates {
+    foreach ($place in 'LocalMachine', 'CurrentUser') {
         $s = [Security.Cryptography.X509Certificates.X509Store]::new('My', $place)
         try { $s.Open('ReadOnly'); foreach ($c in $s.Certificates) { if ($c.HasPrivateKey -and $c.NotAfter -gt (Get-Date)) { [pscustomobject]@{ Thumbprint = $c.Thumbprint; Text = "$($c.Subject), valid until $($c.NotAfter.ToString('yyyy-MM-dd')), $(if ($place -eq 'LocalMachine') { 'computer' } else { 'user' }) store" } } } } catch { } finally { $s.Dispose() }
     }
-    $app.Certificates = @($found); $ui.CertificateThumbprint.ItemsSource = [string[]]@($found | ForEach-Object Thumbprint | Select-Object -Unique)
+}
+function Show-UiConnection {
+    $app.Filling = $true
+    # The list shows whose certificate it is and until when it is valid; the field takes the thumbprint.
+    $seen = @{}; $app.Certificates = @(Get-UiCertificates); $ui.CertificateThumbprint.ItemsSource = [object[]]@($app.Certificates | Where-Object { -not $seen[$_.Thumbprint] -and ($seen[$_.Thumbprint] = $true) })
     foreach ($k in 'Organization', 'TenantId', 'ClientId', 'CertificateThumbprint', 'LogPath') { $ui[$k].Text = "$($app.Config[$k])" }
     $app.Filling = $false; Update-UiCertHint
 }
@@ -427,16 +441,45 @@ function Get-UiGroupNameProblem($Group, [string]$New) {
     elseif (@($app.Config.Groups | Where-Object { $_ -ne $Group -and $_.Name -eq $New }).Count) { "There is already a group '$New'." }
 }
 
+function ConvertTo-UiMessage([string]$Message) {
+    # The check speaks in the names of the file; the window shows what the user sees on the pages.
+    $m = $Message
+    foreach ($pair in @(
+            @("^Profile '(.*?)': setting 'Recipients' is missing\.", "Assignment '`$1': choose at least one group under ""These people get contacts""."),
+            @("^Profile '(.*?)': setting 'Contacts' is missing\.", "Assignment '`$1': choose at least one group under ""These people are the contacts""."),
+            @("^Profile '.*?': setting 'Name' is missing\.", 'An assignment has no name.'),
+            @("^Profile '(.*?)'", "Assignment '`$1'"),
+            @("TargetFolder: Path is required when Below is 'Mailbox'\.", '"Next to Contacts" needs a folder name.'),
+            @('set All, Members, MembersOf, AddressLists or Rules\.', 'choose "Everybody" or fill in at least one of "By rule", "Fixed people", "Members of mail groups", "Address lists".'),
+            @(", Rules: setting '(.*?)' is missing\.", ': a rule has the field $1 without a value. Enter a value or remove the row.'),
+            @("^Configuration: setting 'Organization' is missing\.", 'Page Connection: the field "Tenant" is empty.'),
+            @("^Configuration: setting 'TenantId' is missing\.", 'Page Connection: the field "Tenant ID" is empty.'),
+            @("^Configuration: setting 'ClientId' is missing\.", 'Page Connection: the field "Application (client) ID" is empty.'),
+            @("^Configuration: setting 'CertificateThumbprint' is missing\.", 'Page Connection: no certificate is chosen.'),
+            @(', MembersOf: ', ', Members of mail groups: '),
+            @("^LogPath '(.*?)' must be", "Log folder '`$1' must be"))) { $m = $m -replace $pair[0], $pair[1] }
+    $m
+}
+
+function Copy-UiState([string]$From, [string]$To) {
+    # The log folder also holds the list of mailboxes that were served; without it a run cannot clean up after former recipients.
+    $file = 'served-mailboxes.json'; $old = Join-Path $From $file; $new = Join-Path $To $file
+    if ($From -eq $To -or -not (Test-Path -LiteralPath $old) -or (Test-Path -LiteralPath $new)) { return $false }
+    $null = New-Item -ItemType Directory -Path $To -Force; Copy-Item -LiteralPath $old -Destination $new; $true
+}
+
 function Save-Ui {
     if ($app.Unreadable) { Set-UiStatus "Not saved. $ConfigPath cannot be read ($($app.LoadProblem)). Correct the file or move it away, then open the window again." Error; return $false }
     # A name the window refused is still in the field; saving would keep the old name without saying so.
     $g = Get-UiGroup; $problem = if ($g) { Get-UiGroupNameProblem $g $ui.GroupName.Text.Trim() }
     if ($problem) { Set-UiStatus "Not saved. $problem" Error; return $false }
     try {
-        Save-GalConfig $ConfigPath (Get-UiConfigToSave)
-        $app.SavedProfiles = @($app.Config.Profiles | ForEach-Object { $_.Name }); $app.Dirty = $false; Show-UiProfile
-        Set-UiStatus "Saved: $ConfigPath" Ok; return $true
-    } catch { Set-UiStatus "Not saved. $($_.Exception.Message)" Error; return $false }
+        $new = Get-UiConfigToSave; $null = Test-UiConfig $new
+        $moved = Copy-UiState $app.SavedLogPath (Get-UiLogPath)
+        Save-GalConfig $ConfigPath $new
+        $app.SavedProfiles = @($app.Config.Profiles | ForEach-Object { $_.Name }); $app.SavedLogPath = Get-UiLogPath; $app.Dirty = $false; Show-UiProfile
+        Set-UiStatus "Saved: $ConfigPath$(if ($moved) { '. The list of served mailboxes was copied to the new log folder.' })" Ok; return $true
+    } catch { Set-UiStatus "Not saved. $(ConvertTo-UiMessage $_.Exception.Message)" Error; return $false }
 }
 
 function Set-UiBusy([bool]$Busy) { foreach ($b in 'Load', 'Preview', 'Run', 'Save', 'ProfileDelete', 'Register', 'AllMailboxes', 'ScheduleSave', 'ScheduleRemove', 'Elevate') { $ui[$b].IsEnabled = -not $Busy }; if (-not $Busy) { $ui.ProfileDelete.IsEnabled = [bool](Get-UiProfile); Update-UiScheduleButtons } }
@@ -562,7 +605,7 @@ function Show-UiSchedule {
     if (-not $app.Job) { Update-UiScheduleButtons }
 }
 function Update-UiRuns {
-    $path = if ($app.Config.LogPath) { $app.Config.LogPath } else { Join-Path $env:ProgramData 'GalContactSync\Logs' }
+    $path = Get-UiLogPath
     $was = if ($ui.RunList.SelectedIndex -ge 0) { $app.Runs[$ui.RunList.SelectedIndex].Name }
     $app.Runs = @(Get-GalRuns $path | Where-Object { -not $ui.RunsScheduled.IsChecked -or $_.Kind -eq 'Scheduled' })
     $kinds = @{ Scheduled = 'scheduled'; Manual = 'started by hand'; Preview = 'preview, nothing written'; Removal = 'contacts removed'; Unknown = 'older version' }
@@ -577,6 +620,9 @@ function Show-UiRun {
     # Assigned as an array: a run with a single mailbox must stay a list.
     [object[]]$rows = if ($r) { @($r.Rows | Sort-Object { $_.Status -eq 'OK' }, Mailbox) } else { @() }
     $ui.RunRows.ItemsSource = $rows
+    $blocked = $r -and @($rows | Where-Object Status -EQ 'BLOCKED').Count
+    $ui.RunHint.Text = if ($blocked) { "The safety brake held deletions back. Check with Preview who is missing. If the decrease is correct, run once in PowerShell: .\Sync-GalContacts.ps1 -ConfigPath ""$ConfigPath"" -AllowMassDelete" } else { '' }
+    $ui.RunHint.Visibility = if ($blocked) { 'Visible' } else { 'Collapsed' }
     $ui.RunText.Text = if ($r) { $r.Text } elseif ($ui.RunsScheduled.IsChecked) { 'No scheduled run yet.' } else { 'No runs yet.' }
 }
 function Set-UiSchedule([switch]$Remove) {
@@ -709,6 +755,7 @@ $ui.Window.Add_Closing({
 
 if (-not $app.Admin) { $ui.RegisterHint.Text = 'This window does not run as administrator. The certificate then goes into your user store, where the scheduled task cannot use it.' }
 Read-UiConfig
+$app.SavedLogPath = Get-UiLogPath
 $ui.GroupList.SelectedIndex = -1; Show-UiAll
 if ($app.Config.Groups.Count) { $ui.GroupList.SelectedIndex = 0 }
 if ($app.Config.Profiles.Count) { $ui.ProfileList.SelectedIndex = 0 }
