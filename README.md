@@ -32,6 +32,7 @@ Ein deaktiviertes Konto steht weiter in der GAL, solange es nicht ausgeblendet o
 
 - PowerShell 7.4 oder neuer und das Modul `ExchangeOnlineManagement` ab 3.6.0
 - App-Registrierung mit Zertifikat (kein Kennwort). „Register app“ in der Oberfläche legt sie an, von Hand geht es auch ([Einrichtung](docs/einrichtung.md)). In Entra zugestimmt: `User.Read.All`, `OrgContact.Read.All`, `GroupMember.Read.All`, `Exchange.ManageAsApp`, dazu eine Rolle mit Leserecht auf Empfänger
+  Wozu: `User.Read.All` und `OrgContact.Read.All` lesen die Felder der Kontakte (Name, Firma, Telefon, Anschrift) für Benutzer und für Mail-Kontakte, `GroupMember.Read.All` die Mitglieder der Verteiler, die in einer Gruppe stehen, `Exchange.ManageAsApp` mit der Leserolle die Empfängerliste samt „aus der Adressliste ausgeblendet“ und Adresslisten. Geschrieben wird mit keinem davon.
 - Dazu das Schreibrecht für Kontakte, auf einem von zwei Wegen:
 
 **Einfach: alle Postfächer.** In Entra zusätzlich `Contacts.ReadWrite` zustimmen. Die App darf dann in allen Postfächern Kontakte lesen und schreiben, auch die privaten, aber keine Mails und keine Termine. Weitere Postfachrechte braucht sie nicht.
@@ -56,8 +57,8 @@ pwsh -File .\GalContactSync-UI.ps1
 - **Connection:** „Register app“ legt die App samt Zertifikat und Berechtigungen an und füllt die Felder aus. Dann „Load people“, das liest nur.
 - **Groups:** Gruppen anlegen, fest oder nach Regel. Rechts steht sofort, wer gerade dazugehört.
 - **Who gets what:** Empfängergruppen, Kontaktgruppen und Ordner wählen. Ein Satz fasst zusammen, wie viele Postfächer wie viele Kontakte bekommen.
-- **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
-- **Preview** zeigt je Postfach, was sich ändern würde, auch vor dem Speichern. **Run now** schreibt.
+- **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. „Log folder“ legt fest, wohin die Läufe schreiben (`LogPath`). Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
+- **Preview** zeigt je Postfach, was sich ändern würde, auch vor dem Speichern: den Zielordner, die Namen und bei geänderten Kontakten das Feld mit altem und neuem Wert. **Run now** schreibt.
 
 Das Fenster bearbeitet dieselbe Konfigurationsdatei wie das Skript und braucht Windows. Beim Speichern gehen Kommentare in der Datei verloren, die vorige Fassung bleibt als `.bak`. Eine Datei mit einem Schreibfehler oder falschen Wert meldet das Fenster beim Öffnen; lässt sie sich gar nicht lesen, nennt es die Zeile, bleibt leer und speichert nicht, bis die Datei berichtigt oder weggelegt ist. Nicht im Fenster: `Types`, `Fields`, `-AllowMassDelete` und die allgemeinen Einstellungen. Sie bleiben beim Speichern erhalten.
 

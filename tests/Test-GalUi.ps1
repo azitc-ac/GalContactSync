@@ -21,6 +21,8 @@ if ($Mutate) {
         , @('run asks first', 'to see what would change.") -ne ''Yes'') { return }', 'to see what would change.") -eq ''x'') { return }')
         , @('deleting an assignment offers to remove the contacts', 'if ($a -eq ''Yes'') {', 'if ($false) {')
         , @('assignment removed with its contacts is gone from the file too', '; if (Save-Ui) { Set-UiStatus "Contacts removed', '; if ($false) { Set-UiStatus "Contacts removed')
+        , @('preview is the highlighted button, not run', '<Button x:Name="Preview" Style="{StaticResource Main}"', '<Button x:Name="Preview"')
+        , @('log folder can be set in the window, empty leaves it out of the file', 'if ($t) { $app.Config.LogPath = $t }', 'if ($false) { $app.Config.LogPath = $t }')
         , @('assignment stays if removing the contacts failed', 'if ($Code -eq 0) { Remove-UiProfileEntry', 'if ($true) { Remove-UiProfileEntry')
         , @('unsaved changes: closing asks', 'if ($app.Dirty) { $a = Confirm-Ui', 'if ($false) { $a = Confirm-Ui')
         , @('two conditions for the same field are refused', 'if ($r.Contains($new))', 'if ($false)')
@@ -130,6 +132,9 @@ try {
 
     $ui.ProfileList.SelectedIndex = 0; $script:answer = 'No'; Click $ui.Run
     Check 'run asks first' (-not $script:started)
+    $ui.LogPath.Text = ' D:\Logs\GalSync '; $with = (Get-UiConfigToSave).LogPath; $ui.LogPath.Text = ''; $without = (Get-UiConfigToSave).Contains('LogPath'); $app.Dirty = $false
+    Check 'log folder can be set in the window, empty leaves it out of the file' ($with -eq 'D:\Logs\GalSync' -and -not $without)
+    Check 'preview is the highlighted button, not run' ([object]::ReferenceEquals($ui.Preview.Style, $ui.Preview.FindResource('Main')) -and -not [object]::ReferenceEquals($ui.Run.Style, $ui.Run.FindResource('Main')))
     Click $ui.Preview
     Check 'preview never writes' ($script:started.More -contains '-WhatIf' -and $script:started.Path -ne $tmp); Remove-Item $script:started.Path
     $script:answer = 'Yes'; $script:started = $null; Click $ui.Run

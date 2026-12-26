@@ -200,7 +200,8 @@ function Compare-GalContacts {
         Delete = [Collections.Generic.List[object]]::new(); Duplicate = [Collections.Generic.List[object]]::new()
         Photo = [Collections.Generic.List[object]]::new()
         Unchanged = 0; Obsolete = 0; Foreign = 0; Blocked = $false; BlockReason = ''
-        # One entry per contact that changes: Action (Create, Update, Delete, Blocked) and Name. Blocked = held back by the safety brake.
+        # One entry per contact that changes: Action (Create, Update, Delete, Blocked), Name and for Update the Detail
+        # (fields with old and new value). Blocked = held back by the safety brake.
         Changes = [Collections.Generic.List[object]]::new()
     }
     $seen = @{}
@@ -221,7 +222,10 @@ function Compare-GalContacts {
             $want = Get-GalHash $Source[$id]
             # Second comparison: the user may have edited the contact while the stored hash stayed the same.
             if ((Get-GalMarker $c 'Hash') -ne $want -or (Get-GalHash (ConvertFrom-GalContact $c $Fields)) -ne $want) {
-                $plan.Update.Add([pscustomobject]@{ Id = $c.id; SourceId = $id; Record = $Source[$id] })
+                # What changes, for the preview: field with old and new value.
+                $old = ConvertFrom-GalContact $c $Fields; $new = $Source[$id]
+                $detail = @(foreach ($f in $new.Keys) { if ("$($new[$f])".Trim() -ne "$($old[$f])") { "${f}: '$($old[$f])' -> '$("$($new[$f])".Trim())'" } }) -join ', '
+                $plan.Update.Add([pscustomobject]@{ Id = $c.id; SourceId = $id; Record = $Source[$id]; Detail = $detail })
             } else { $plan.Unchanged++ }
         }
         elseif ($id -in $KeepIds) { $plan.Unchanged++ }
@@ -241,9 +245,20 @@ function Compare-GalContacts {
         }
     }
     foreach ($c in $plan.Create) { $plan.Changes.Add([pscustomobject]@{ Action = 'Create'; Name = "$($c.Record.displayName)" }) }
-    foreach ($c in $plan.Update) { $plan.Changes.Add([pscustomobject]@{ Action = 'Update'; Name = "$($c.Record.displayName)" }) }
+    foreach ($c in $plan.Update) { $plan.Changes.Add([pscustomobject]@{ Action = 'Update'; Name = "$($c.Record.displayName)"; Detail = $c.Detail }) }
     foreach ($c in @($plan.Delete) + @($plan.Duplicate)) { $plan.Changes.Add([pscustomobject]@{ Action = 'Delete'; Name = "$($c.displayName)" }) }
     return $plan
+}
+
+# ---------------------------------------------------------------- Exchange Online
+function Connect-GalExchange([Collections.IDictionary]$Config) {
+    # The module prints its own long trace for a failed sign-in straight to the console; only the short reason is shown.
+    $out = [Console]::Out; $err = [Console]::Error
+    try {
+        [Console]::SetOut([IO.TextWriter]::Null); [Console]::SetError([IO.TextWriter]::Null)
+        Connect-ExchangeOnline -AppId $Config.ClientId -CertificateThumbprint $Config.CertificateThumbprint -Organization $Config.Organization -ShowBanner:$false *>$null
+    } catch { throw "Sign-in to Exchange Online failed. $(Format-GalError $_.Exception.Message)" }
+    finally { [Console]::SetOut($out); [Console]::SetError($err) }
 }
 
 # ---------------------------------------------------------------- Graph
@@ -599,6 +614,11 @@ function Get-GalFormerTargets {
     [pscustomobject]@{ Ids = $gone; Blocked = [bool]$reason -and -not $AllowMassDelete; Reason = $reason }
 }
 
+function Format-GalFolder([hashtable]$TargetFolder) {
+    # The target folder as the user sees it in Outlook.
+    $path = @($TargetFolder.Path | Where-Object { $_ }) -join '\'
+    if ($TargetFolder.Below -eq 'Mailbox') { "$path (next to Contacts)" } elseif ($path) { "Contacts\$path" } else { 'Contacts' }
+}
 function ConvertTo-GalFolderKey([hashtable]$TargetFolder) { "$($TargetFolder.Below)|$(@($TargetFolder.Path) -join '\')" }
 function ConvertFrom-GalFolderKey([string]$Key) { $b, $p = $Key.Split('|', 2); @{ Below = $b; Path = @($p.Split('\') | Where-Object { $_ }) } }
 

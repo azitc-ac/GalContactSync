@@ -51,13 +51,17 @@ Die geplante Aufgabe zeigt den Rückgabewert als letztes Ergebnis:
 
 Würden auf einmal ungewöhnlich viele Kontakte verschwinden, löscht das Skript nichts und meldet `BLOCKED`. Neue und geänderte Kontakte schreibt es trotzdem.
 
-1. `.\Sync-GalContacts.ps1 -WhatIf` starten und prüfen, wer fehlt. Die Vorschau nennt unter jedem Postfach die Namen: `+` neu, `~` geändert, `-` wird gelöscht, `!` von der Bremse zurückgehalten. Ab 20 Namen steht der Rest in der Datei `…_changes.csv`.
+1. `.\Sync-GalContacts.ps1 -WhatIf` starten und prüfen, wer fehlt. Die Vorschau nennt unter jedem Postfach die Namen: `+` neu, `~` geändert (mit Feld, altem und neuem Wert), `-` wird gelöscht, `!` von der Bremse zurückgehalten. Ab 20 Namen steht der Rest in der Datei `…_changes.csv`.
 2. Meist ist eine Regel zu eng oder ein Attribut wurde umbenannt, etwa die Firma. Dann die Gruppe berichtigen.
 3. Ist der Rückgang echt, einmal mit `-AllowMassDelete` starten.
 
 Ist die Quelle ganz leer, greift die Bremse immer.
 
 Gezählt wird je Postfach und Profil: Löschungen gegen die Kontakte, die das Profil in diesem Ordner schon angelegt hat. Bis `SafetyFreeDeletes` Löschungen gehen immer durch, darüber höchstens der Anteil `1 - SafetyMinRatio`. `-RemoveProfile` entfernt bewusst alles und fragt die Bremse nicht.
+
+Bei kleinen Ordnern greift die Bremse mit den Standardwerten nicht: Bis fünf Löschungen gehen immer durch, von sechs Kontakten können also fünf in einem Lauf verschwinden. Wer das nicht will, setzt `SafetyFreeDeletes = 0`.
+
+Eine zweite Bremse schützt die Empfängerseite. Ist ein Postfach nicht mehr Empfänger eines Profils, entfernt der Lauf dort dessen Kontakte. Träfe das auf einmal ungewöhnlich viele Postfächer, bleibt alles stehen: `BLOCKED former recipients keep their contacts: 2 of 3 mailboxes would lose the contacts`. Gezählt werden hier Postfächer statt Kontakte, mit denselben Grenzen `SafetyFreeDeletes` und `SafetyMinRatio`. Bleibt kein einziger Empfänger übrig, greift sie immer (`no recipients are left`). Auch hier hebt `-AllowMassDelete` die Bremse für einen Lauf auf.
 
 ## Zertifikat erneuern
 

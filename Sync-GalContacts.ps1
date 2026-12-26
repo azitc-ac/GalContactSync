@@ -86,8 +86,7 @@ $connected = $false
 try {
     if (-not (Get-GalCertificate $config.CertificateThumbprint)) { throw "Certificate $($config.CertificateThumbprint) not found in the computer or user store." }
     Import-Module ExchangeOnlineManagement -MinimumVersion 3.6.0
-    try { Connect-ExchangeOnline -AppId $config.ClientId -CertificateThumbprint $config.CertificateThumbprint -Organization $config.Organization -ShowBanner:$false }
-    catch { throw "Sign-in to Exchange Online failed. $(Format-GalError $_.Exception.Message)" }
+    Connect-GalExchange $config
     $connected = $true
     Write-Host 'Reading recipients from Exchange Online ...'
     $directory = @(Get-Recipient -ResultSize Unlimited -ErrorAction Stop -WarningAction SilentlyContinue)
@@ -132,7 +131,7 @@ try {
         }
 
         $source = if ($RemoveProfile) { [pscustomobject]@{ Records = @{}; KeepIds = @() } } else { Get-GalSource $p @(Get-GalProfileRecipients $p.Contacts $config.Groups $directory $members) $users $orgContacts }
-        Write-Host "Profile '$($p.Name)': $($source.Records.Count) entries, $($targets.Count) mailboxes$(if ($former.Count) { ", $($former.Count) former" })$(if ($WhatIf) { ', preview' })"
+        Write-Host "Profile '$($p.Name)': $($source.Records.Count) entries, $($targets.Count) mailboxes$(if ($former.Count) { ", $($former.Count) former" }), folder $(Format-GalFolder $p.TargetFolder)$(if ($WhatIf) { ', preview' })"
         if (-not $targets.Count) { Write-Warning "Profile '$($p.Name)' has no recipients." }
         if ($source.KeepIds.Count) { Write-Warning "$($source.KeepIds.Count) recipients are not readable in Graph; their contacts stay unchanged." }
 
@@ -179,10 +178,10 @@ try {
             $changes = @($_.Changes)
             if ($changes.Count) {
                 $box = $_.Mailbox; $prof = $_.Profile
-                $changes | ForEach-Object { [pscustomobject]@{ Mailbox = $box; Profile = $prof; Action = $_.Action; Name = $_.Name } } | Export-Csv -LiteralPath $changesLog -Append -Encoding utf8BOM
+                $changes | ForEach-Object { [pscustomobject]@{ Mailbox = $box; Profile = $prof; Action = $_.Action; Name = $_.Name; Detail = "$($_.Detail)" } } | Export-Csv -LiteralPath $changesLog -Append -Encoding utf8BOM
                 if ($WhatIf) {
                     $signs = @{ Create = '+'; Update = '~'; Delete = '-'; Blocked = '!' }
-                    $changes | Select-Object -First 20 | ForEach-Object { Write-Host "             $($signs[$_.Action]) $($_.Name)" }
+                    $changes | Select-Object -First 20 | ForEach-Object { Write-Host "             $($signs[$_.Action]) $($_.Name)$(if ($_.Detail) { "  ($($_.Detail))" })" }
                     if ($changes.Count -gt 20) { Write-Host "             ... and $($changes.Count - 20) more, see $changesLog" }
                 }
             }
@@ -193,6 +192,7 @@ try {
     if ($connected) { Disconnect-ExchangeOnline -Confirm:$false }
     $lock.ReleaseMutex(); $lock.Dispose()
 }
+if ($WhatIf) { Write-Host 'Preview, nothing was written.  + new   ~ changed   - removed   ! held back by the safety brake   = unchanged' }
 Write-Host "Log: $log"
 $code = if (@($results | Where-Object Status -EQ 'ERROR').Count) { 1 } elseif (@($results | Where-Object Status -EQ 'BLOCKED').Count) { 2 } else { 0 }
 Complete-GalRun $code ''

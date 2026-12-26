@@ -141,6 +141,11 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
               <Button x:Name="Elevate" Content="Restart as administrator" Margin="12,0,0,0"/>
             </StackPanel>
           </StackPanel></Border>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Text="Log folder" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="10,0,0,0" Text="Empty: C:\ProgramData\GalContactSync\Logs. Every run writes here; the list below reads from here."/>
+            <TextBox x:Name="LogPath"/>
+          </DockPanel>
           <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="330"/><ColumnDefinition/></Grid.ColumnDefinitions>
             <DockPanel Margin="0,0,18,0">
               <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8"><Button x:Name="RunsRefresh" DockPanel.Dock="Right" Content="Refresh" Padding="10,3"/><CheckBox x:Name="RunsScheduled" Content="Scheduled runs only"/></DockPanel>
@@ -165,7 +170,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
       </TabItem>
     </TabControl>
     <DockPanel Grid.Row="1" Margin="0,12,0,0">
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="Save" Content="Save" Margin="0,0,8,0"/><Button x:Name="Preview" Content="Preview" Margin="0,0,8,0"/><Button x:Name="Run" Style="{StaticResource Main}" Content="Run now"/></StackPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="Save" Content="Save" Margin="0,0,8,0"/><Button x:Name="Preview" Style="{StaticResource Main}" Content="Preview" Margin="0,0,8,0"/><Button x:Name="Run" Content="Run now"/></StackPanel>
       <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0"/>
     </DockPanel>
   </Grid>
@@ -396,7 +401,7 @@ function Show-UiConnection {
         try { $s.Open('ReadOnly'); foreach ($c in $s.Certificates) { if ($c.HasPrivateKey -and $c.NotAfter -gt (Get-Date)) { [pscustomobject]@{ Thumbprint = $c.Thumbprint; Text = "$($c.Subject), valid until $($c.NotAfter.ToString('yyyy-MM-dd')), $(if ($place -eq 'LocalMachine') { 'computer' } else { 'user' }) store" } } } } catch { } finally { $s.Dispose() }
     }
     $app.Certificates = @($found); $ui.CertificateThumbprint.ItemsSource = [string[]]@($found | ForEach-Object Thumbprint | Select-Object -Unique)
-    foreach ($k in 'Organization', 'TenantId', 'ClientId', 'CertificateThumbprint') { $ui[$k].Text = "$($app.Config[$k])" }
+    foreach ($k in 'Organization', 'TenantId', 'ClientId', 'CertificateThumbprint', 'LogPath') { $ui[$k].Text = "$($app.Config[$k])" }
     $app.Filling = $false; Update-UiCertHint
 }
 function Update-UiConnectionHint {
@@ -452,8 +457,7 @@ function Start-UiLoad {
             param($Functions, $Config, $MailGroups)
             $ErrorActionPreference = 'Stop'; . $Functions
             Import-Module ExchangeOnlineManagement -MinimumVersion 3.6.0
-            try { Connect-ExchangeOnline -AppId $Config.ClientId -CertificateThumbprint $Config.CertificateThumbprint -Organization $Config.Organization -ShowBanner:$false }
-            catch { throw "Sign-in to Exchange Online failed. $(Format-GalError $_.Exception.Message)" }
+            Connect-GalExchange $Config
             try {
                 $fields = @('DisplayName', 'PrimarySmtpAddress', 'EmailAddresses', 'ExternalDirectoryObjectId', 'RecipientTypeDetails', 'HiddenFromAddressListsEnabled', 'AddressListMembership') + @($script:GalRuleFields.Values)
                 $people = @(Get-Recipient -ResultSize Unlimited -WarningAction SilentlyContinue | Select-Object $fields)
@@ -686,6 +690,9 @@ $ui.MemberSearch.AddHandler([Windows.Controls.Primitives.TextBoxBase]::TextChang
 $ui.MemberSearch.Add_DropDownClosed({ if ("$($ui.MemberSearch.SelectedItem)" -match '<([^>]+)>$') { Add-UiMember $Matches[1] } })
 $ui.MemberSearch.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return') { if ("$($ui.MemberSearch.Text)" -match '<([^>]+)>$') { Add-UiMember $Matches[1] } else { Add-UiMember $ui.MemberSearch.Text } } })
 
+# An empty log folder is not written to the file; the run then uses its standard folder.
+$ui.LogPath.Add_TextChanged({ if (-not $app.Filling) { $t = $ui.LogPath.Text.Trim(); if ($t) { $app.Config.LogPath = $t } else { $app.Config.Remove('LogPath') }; Set-UiDirty } })
+$ui.LogPath.Add_LostFocus({ Update-UiRuns })
 foreach ($k in 'Organization', 'TenantId', 'ClientId') { $ui[$k].Tag = $k; $ui[$k].Add_TextChanged({ if (-not $app.Filling) { $app.Config[$this.Tag] = $this.Text.Trim(); Set-UiDirty; Update-UiConnectionHint } }) }
 $comboText.AddValueChanged($ui.CertificateThumbprint, [EventHandler] { if (-not $app.Filling) { $app.Config.CertificateThumbprint = $ui.CertificateThumbprint.Text -replace '[^0-9A-Fa-f]'; Set-UiDirty; Update-UiCertHint } })
 $ui.Register.Add_Click({ Start-UiRegister }); $ui.RegisterCancel.Add_Click({ Undo-UiRegister })

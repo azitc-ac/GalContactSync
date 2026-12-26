@@ -25,6 +25,8 @@ if ($Mutate) {
         , @('file without assignments is valid, without the setting it is not', 'if (-not $c.ContainsKey(''Profiles''))', 'if ($false)')
         , @('saving into a missing folder names the file and what to check', 'catch { throw "$Path cannot be written', 'catch { throw; "$Path cannot be written')
         , @('saving over a write-protected file names the file and what to check', 'catch { throw "$Path cannot be replaced', 'catch { throw; "$Path cannot be replaced')
+        , @('preview says what changes at a contact', 'Name = "$($c.Record.displayName)"; Detail = $c.Detail })', 'Name = "$($c.Record.displayName)" })')
+        , @('failed sign-in shows the reason without the trace of the module', '[Console]::SetOut([IO.TextWriter]::Null); ', '')
         , @('DeleteMissing must be a boolean', 'if ($p.DeleteMissing -isnot [bool])', 'if ($false)')
         , @('PowerShell in an open folder is refused', 'foreach ($p in $Pwsh, (Split-Path $Pwsh)) {', 'foreach ($p in @()) {')
         , @('tool in an open folder is refused', 'foreach ($p in $Root, $ConfigPath,', 'foreach ($p in $ConfigPath,')
@@ -225,6 +227,13 @@ $r = Sync $src
 Check 'change by the user is overwritten' ($r.Updated -eq 1 -and (Find-Contact 'Person 4')[0].data.businessAddress.city -eq 'Köln')
 
 $src.Remove('s5'); $src.s7.mobilePhone = '777'; $r = Sync $src @{ Preview = $true }
+Check 'preview says what changes at a contact' (@($r.Changes | Where-Object Action -eq 'Update')[0].Detail -eq "mobilePhone: '17' -> '777'")
+Check 'folder is named as Outlook shows it' ((Format-GalFolder @{ Below = 'Contacts'; Path = @('Firma', 'Köln') }) -eq 'Contacts\Firma\Köln' -and (Format-GalFolder @{ Below = 'Contacts'; Path = @() }) -eq 'Contacts' -and (Format-GalFolder @{ Below = 'Mailbox'; Path = @('Firma') }) -eq 'Firma (next to Contacts)')
+$sw = [IO.StringWriter]::new(); $before = [Console]::Out; [Console]::SetOut($sw)
+function Connect-ExchangeOnline { [Console]::Out.WriteLine('Error Acquiring Token: trace'); Write-Host 'more'; throw 'AADSTS700016: Application was not found in the directory' }
+$text = Get-Error { Connect-GalExchange @{ ClientId = 'c'; CertificateThumbprint = 't'; Organization = 'o' } }
+[Console]::Out.Write('after'); [Console]::SetOut($before); Remove-Item function:Connect-ExchangeOnline
+Check 'failed sign-in shows the reason without the trace of the module' ($text -match '^Sign-in to Exchange Online failed\. The application' -and "$sw" -eq 'after')
 Check 'preview names who would be deleted and changed' ((($r.Changes | ForEach-Object { "$($_.Action) $($_.Name)" } | Sort-Object) -join ', ') -eq 'Delete Person 5, Update Person 7' -and $writes.Count -eq 0)
 $src.s7.mobilePhone = '17'; $r = Sync $src
 Check 'recipient gone: exactly one deletion' ($writes.Count -eq 1 -and $writes[0] -like '*/permanentDelete' -and -not (Find-Contact 'Person 5').Count)
