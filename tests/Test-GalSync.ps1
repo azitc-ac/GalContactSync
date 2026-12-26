@@ -397,7 +397,7 @@ try {
     }
     [IO.File]::WriteAllText($bad, "@{ $head; LogPath = '$logs'; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }".Replace("='x'", "='$('0' * 40)'"))
     $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String); $code = $LASTEXITCODE
-    Check 'certificate that is not on the computer is named before any sign-in' ($out -match 'Certificate 0{40} not found in the computer or user store' -and $out -notmatch 'Acquiring|ExchangeOnlineManagement' -and $code -eq 1 -and (Get-Content (Get-ChildItem $logs -Filter *.json)[0].FullName -Raw) -match 'not found in the computer')
+    Check 'certificate that is not on the computer is named before any sign-in' ($out -match 'Certificate 0{40} not found in the computer or user store' -and $out -notmatch 'Acquiring|ExchangeOnlineManagement|Line \|' -and @($out.Trim() -split "`n").Count -le 2 -and $code -eq 1 -and (Get-Content (Get-ChildItem $logs -Filter *.json)[0].FullName -Raw) -match 'not found in the computer')
     Remove-Item $logs -Recurse -Force -ErrorAction SilentlyContinue
     [IO.File]::WriteAllText($bad, "@{ $head; LogPath = '$bad\Logs'; Groups=@(@{ Name='G'; All=`$true }); Profiles=@(@{ $ok }) }")
     $out = (& $exe -NoProfile -File (Join-Path $root 'Sync-GalContacts.ps1') -ConfigPath $bad -WhatIf 2>&1 | Out-String); $code = $LASTEXITCODE

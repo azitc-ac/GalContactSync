@@ -65,7 +65,8 @@ $run = [ordered]@{
 function Save-GalRun { [IO.File]::WriteAllText([IO.Path]::ChangeExtension($log, '.json'), ($run | ConvertTo-Json)) }
 function Complete-GalRun([int]$Code, [string]$Message) { $run.Finished = (Get-Date).ToString('o'); $run.ExitCode = $Code; $run.Error = $Message; Save-GalRun }
 Save-GalRun
-trap { Complete-GalRun 1 $_.Exception.Message; break }
+# What the script itself reports ends in one line; anything unexpected keeps its position in the script.
+trap { Complete-GalRun 1 $_.Exception.Message; if ($_.Exception.WasThrownFromThrowStatement) { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }; break }
 
 $context = @{ TenantId = $config.TenantId; ClientId = $config.ClientId; Thumbprint = $config.CertificateThumbprint }
 $script:GalContext = @{ TenantId = $config.TenantId; ClientId = $config.ClientId; Thumbprint = $config.CertificateThumbprint; Token = $null; Throttled = 0 }
