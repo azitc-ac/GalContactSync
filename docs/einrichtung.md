@@ -23,7 +23,7 @@ Angelegt werden: das Zertifikat (1 Jahr, nicht exportierbar), die App `GalContac
 
 Gibt es die App schon, wird sie ergänzt. Gültige Zertifikate anderer Rechner bleiben.
 
-Für die Anmeldung dient die Microsoft-App „Microsoft Graph Command Line Tools“. Sie behält die dabei erteilte Zustimmung für dein Konto, bis du sie in Entra entfernst. Sperrt der Tenant die Anmeldung per Code (Conditional Access), bleibt der Weg von Hand.
+Für die Anmeldung dient die Microsoft-App „Microsoft Graph Command Line Tools“. Sie fragt dabei für dein Konto diese Rechte an: `Application.ReadWrite.All` (App anlegen), `AppRoleAssignment.ReadWrite.All` (ihr die Berechtigungen erteilen), `RoleManagement.ReadWrite.Directory` (ihr die Leserolle geben) und `User.Read`. Sie behält die dabei erteilte Zustimmung für dein Konto, bis du sie in Entra entfernst. Sperrt der Tenant die Anmeldung per Code (Conditional Access), bleibt der Weg von Hand.
 
 ## 3. Von Hand: Zertifikat anlegen
 

@@ -104,7 +104,7 @@ Unbekannte Einstellungen brechen den Lauf ab.
 | `Groups` | Liste der Gruppen, siehe unten |
 | `Profiles` | Liste der Zuweisungen, siehe unten |
 | `SafetyMinRatio` | Standard 0.9: Fielen mehr als 10 % der Kontakte weg, wird nichts gelöscht |
-| `SafetyFreeDeletes` | Standard 5: So viele Löschungen sind immer erlaubt, außer die Quelle ist leer |
+| `SafetyFreeDeletes` | Standard 5: So viele Löschungen sind immer erlaubt, außer die Quelle ist leer. Bei kleinen Ordnern greift die Bremse damit nicht (von sechs Kontakten können fünf verschwinden); dann `0` setzen |
 | `MaxParallelMailboxes` | Standard 8, höchstens 32 |
 | `LogPath` | Ordner für die Protokolle (je Lauf eine CSV mit einer Zeile je Postfach und eine JSON mit Beginn, Ende und Ergebnis). Standard `C:\ProgramData\GalContactSync\Logs`. Dort liegt auch `served-mailboxes.json` mit den bisher versorgten Postfächern, nicht löschen |
 
@@ -115,7 +115,7 @@ Je Gruppe. Was zutrifft, wird zusammengezählt. Jede Gruppe lässt sich für Emp
 | `Name` | eindeutiger Name |
 | `Members` | feste Personen, als Adresse |
 | `Rules` | Regeln, z. B. `@{ Company = 'Contoso'; Department = 'IT' }`. Innerhalb einer Regel muss alles zutreffen, von mehreren Regeln eine. `*` ist Platzhalter. Felder: Company, Department, Title, Office, City, State, Country, CustomAttribute1 bis CustomAttribute15 |
-| `MembersOf` | Mitglieder vorhandener Gruppen mit Mailadresse, auch verschachtelter |
+| `MembersOf` | Mitglieder vorhandener Gruppen, auch verschachtelter. Je Eintrag die Mailadresse einer Gruppe, kein Anzeigename |
 | `AddressLists` | Adresslisten, z. B. `All Contacts` |
 | `All` | `$true`: alle |
 | `Exclude` | Adressmuster, die nie dazugehören, z. B. `svc-*@contoso.com` |

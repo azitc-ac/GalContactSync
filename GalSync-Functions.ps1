@@ -59,6 +59,8 @@ function Read-GalConfig {
     if (-not $c.ContainsKey('SafetyFreeDeletes')) { $c.SafetyFreeDeletes = 5 }
     if (-not $c.ContainsKey('MaxParallelMailboxes')) { $c.MaxParallelMailboxes = 8 }
     if (-not $c.LogPath) { $c.LogPath = Join-Path $env:ProgramData 'GalContactSync\Logs' }
+    # A relative folder would depend on where the run is started; the scheduled task starts somewhere else than the window.
+    if (-not [IO.Path]::IsPathFullyQualified("$($c.LogPath)")) { throw "LogPath '$($c.LogPath)' must be a full path such as D:\Logs\GalContactSync." }
     if ($c.SafetyMinRatio -le 0 -or $c.SafetyMinRatio -gt 1) { throw 'SafetyMinRatio must be greater than 0 and at most 1.' }
     if ($c.SafetyFreeDeletes -lt 0) { throw 'SafetyFreeDeletes must not be negative.' }
     if ($c.MaxParallelMailboxes -lt 1 -or $c.MaxParallelMailboxes -gt 32) { throw 'MaxParallelMailboxes must be between 1 and 32.' }
@@ -72,6 +74,8 @@ function Read-GalConfig {
         if (-not $g.ContainsKey('All')) { $g.All = $false }
         if ($g.All -isnot [bool]) { throw "${where}: All must be `$true or `$false." }
         foreach ($k in 'Members', 'MembersOf', 'AddressLists', 'Rules', 'Exclude') { $g[$k] = @($g[$k] | Where-Object { $_ }) }
+        # A mail group is looked up by its address; a name or two addresses in one entry would only fail in the run.
+        foreach ($m in $g.MembersOf) { if ("$m" -notmatch '^[^@\s,;]+@[^@\s,;]+$') { throw "${where}, MembersOf: '$m' is not the address of a mail group, like sales@contoso.com. One address per entry." } }
         foreach ($r in $g.Rules) {
             if ($r -isnot [hashtable] -or -not $r.Count) { throw "${where}: a rule must look like @{ Company = 'Contoso' }." }
             # An empty value would match everybody whose field is not maintained.
