@@ -588,6 +588,12 @@ function Select-GalContacts {
     foreach ($r in $Recipients) { if ($r -and "$($r.RecipientTypeDetails)" -in $Types -and -not $r.HiddenFromAddressListsEnabled) { $r } }
 }
 
+function Select-GalHidden {
+    # Who is left out as a contact only because the address lists hide them
+    param([object[]]$Recipients, [Parameter(Mandatory)][string[]]$Types)
+    foreach ($r in $Recipients) { if ($r -and "$($r.RecipientTypeDetails)" -in $Types -and $r.HiddenFromAddressListsEnabled) { $r } }
+}
+
 function Select-GalMailboxes {
     # Who can receive contacts. Hidden mailboxes are allowed.
     param([object[]]$Recipients)
@@ -607,7 +613,7 @@ function Get-GalSource {
         elseif ($OrgContacts.ContainsKey($id)) { $records[$id] = ConvertTo-GalRecord $OrgContacts[$id] C $ProfileConfig.Fields }
         else { $keep.Add($id) }
     }
-    [pscustomobject]@{ Records = $records; KeepIds = @($keep) }
+    [pscustomobject]@{ Records = $records; KeepIds = @($keep); Hidden = @(Select-GalHidden $Recipients $ProfileConfig.Types).Count }
 }
 
 # ---------------------------------------------------------------- mailboxes that no longer receive a profile

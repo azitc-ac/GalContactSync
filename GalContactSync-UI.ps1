@@ -148,7 +148,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
           </DockPanel>
           <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="330"/><ColumnDefinition/></Grid.ColumnDefinitions>
             <DockPanel Margin="0,0,18,0">
-              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8"><Button x:Name="RunsRefresh" DockPanel.Dock="Right" Content="Refresh" Padding="10,3"/><CheckBox x:Name="RunsScheduled" Content="Scheduled runs only"/></DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8"><Button x:Name="RunsRefresh" DockPanel.Dock="Right" Content="Refresh" Padding="10,3"/><StackPanel Orientation="Horizontal"><CheckBox x:Name="RunsScheduled" Content="Scheduled only"/><CheckBox x:Name="RunsNoPreview" Content="No previews" Margin="12,0,0,0"/></StackPanel></DockPanel>
               <ListBox x:Name="RunList" ItemTemplate="{StaticResource Row}" BorderBrush="#D5D9E0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
             </DockPanel>
             <DockPanel Grid.Column="1">
@@ -295,10 +295,11 @@ function Update-UiGroupPeople {
     try {
         $people = @(Get-UiPeople $g.Name | Sort-Object DisplayName)
         $new = @($g.MembersOf | Where-Object { -not $app.MemberIds.ContainsKey($_) })
-        $mbx = @(Select-GalMailboxes $people).Count; $con = @(Select-GalContacts $people @('UserMailbox', 'MailUser', 'MailContact')).Count
+        $types = @('UserMailbox', 'MailUser', 'MailContact')
+        $mbx = @(Select-GalMailboxes $people).Count; $con = @(Select-GalContacts $people $types).Count; $hid = @(Select-GalHidden $people $types).Count
         $ui.GroupCount.Text = "$($people.Count) $(if ($people.Count -eq 1) { 'match' } else { 'matches' })"
-        $ui.GroupCountHint.Text = "$mbx can receive contacts, $con can be contacts.$(if ($people.Count -gt 200) { ' The first 200 are shown.' })$(if ($new.Count) { " Not counted until people are loaded again: $($new -join ', ')" })"
-        $ui.GroupPeople.ItemsSource = [object[]]@($people | Select-Object -First 200 | ForEach-Object { New-UiRow $_.DisplayName ((@("$($_.PrimarySmtpAddress)", $_.Company, $_.Department) | Where-Object { $_ }) -join ', ') })
+        $ui.GroupCountHint.Text = "$mbx can receive contacts, $con can be contacts.$(if ($hid) { " $hid hidden from the address lists: never a contact." })$(if ($people.Count -gt 200) { ' The first 200 are shown.' })$(if ($new.Count) { " Not counted until people are loaded again: $($new -join ', ')" })"
+        $ui.GroupPeople.ItemsSource = [object[]]@($people | Select-Object -First 200 | ForEach-Object { New-UiRow $_.DisplayName ((@("$($_.PrimarySmtpAddress)", $_.Company, $_.Department, $(if ($_.HiddenFromAddressListsEnabled) { 'hidden from the address lists' })) | Where-Object { $_ }) -join ', ') })
     } catch { $ui.GroupCount.Text = 'Cannot be checked'; $ui.GroupCountHint.Text = $_.Exception.Message; $ui.GroupPeople.ItemsSource = $null }
 }
 
@@ -315,8 +316,11 @@ function Update-UiSentence {
     if ($null -eq $app.Directory) { $ui.ProfileSentence.Text = "$($p.Recipients -join ', ') get the contacts of $($p.Contacts -join ', ') in the folder $folder."; return }
     try {
         $m = @(Select-GalMailboxes (Get-UiPeople $p.Recipients)).Count
-        $c = @(Select-GalContacts (Get-UiPeople $p.Contacts) $(if ($p.Types) { @($p.Types) } else { @('UserMailbox', 'MailUser', 'MailContact') })).Count
-        $ui.ProfileSentence.Text = "$m $(if ($m -eq 1) { 'mailbox gets' } else { 'mailboxes get' }) $c $(if ($c -eq 1) { 'contact' } else { 'contacts' }) in the folder $folder."
+        $types = if ($p.Types) { @($p.Types) } else { @('UserMailbox', 'MailUser', 'MailContact') }; $from = Get-UiPeople $p.Contacts
+        $c = @(Select-GalContacts $from $types).Count; $h = @(Select-GalHidden $from $types).Count
+        # A mail group entered after the last "Load people" has no members here yet.
+        $new = @($app.Config.Groups | Where-Object { $_.Name -in @($p.Recipients) + @($p.Contacts) } | ForEach-Object { $_.MembersOf } | Where-Object { $_ -and -not $app.MemberIds.ContainsKey($_) } | Sort-Object -Unique)
+        $ui.ProfileSentence.Text = "$m $(if ($m -eq 1) { 'mailbox gets' } else { 'mailboxes get' }) $c $(if ($c -eq 1) { 'contact' } else { 'contacts' }) in the folder $folder.$(if ($h) { " $h hidden from the address lists $(if ($h -eq 1) { 'is' } else { 'are' }) left out." })$(if ($new.Count) { " Not counted until people are loaded again: $($new -join ', ')" })"
     } catch { $ui.ProfileSentence.Text = $_.Exception.Message }
 }
 
@@ -607,7 +611,9 @@ function Show-UiSchedule {
 function Update-UiRuns {
     $path = Get-UiLogPath
     $was = if ($ui.RunList.SelectedIndex -ge 0) { $app.Runs[$ui.RunList.SelectedIndex].Name }
-    $app.Runs = @(Get-GalRuns $path | Where-Object { -not $ui.RunsScheduled.IsChecked -or $_.Kind -eq 'Scheduled' })
+    # With a filter more files are read, so the list stays as long as without.
+    $filtered = $ui.RunsScheduled.IsChecked -or $ui.RunsNoPreview.IsChecked
+    $app.Runs = @(Get-GalRuns $path -First $(if ($filtered) { 240 } else { 60 }) | Where-Object { (-not $ui.RunsScheduled.IsChecked -or $_.Kind -eq 'Scheduled') -and (-not $ui.RunsNoPreview.IsChecked -or $_.Kind -ne 'Preview') } | Select-Object -First 60)
     $kinds = @{ Scheduled = 'scheduled'; Manual = 'started by hand'; Preview = 'preview, nothing written'; Removal = 'contacts removed'; Unknown = 'older version' }
     $marks = @{ OK = 'OK'; Errors = 'ERRORS'; Blocked = 'BLOCKED'; Aborted = 'STOPPED'; Running = 'RUNNING'; Interrupted = 'INTERRUPTED' }
     $ui.RunList.ItemsSource = [object[]]@($app.Runs | ForEach-Object { New-UiRow "$($_.Started.ToString('yyyy-MM-dd HH:mm'))  $($marks[$_.State])" "$($kinds[$_.Kind]). $($_.Text)" })
@@ -745,7 +751,7 @@ $comboText.AddValueChanged($ui.CertificateThumbprint, [EventHandler] { if (-not 
 $ui.Register.Add_Click({ Start-UiRegister }); $ui.RegisterCancel.Add_Click({ Undo-UiRegister })
 $ui.CodeOpen.Add_Click({ [Windows.Clipboard]::SetText($ui.Code.Text); Start-Process $app.CodeUri })
 $ui.ScheduleAccount.ItemsSource = [string[]]@('SYSTEM'); $ui.ScheduleSave.Add_Click({ Set-UiSchedule }); $ui.ScheduleRemove.Add_Click({ Set-UiSchedule -Remove }); $ui.Elevate.Add_Click({ Restart-UiElevated })
-$ui.RunsRefresh.Add_Click({ Show-UiSchedule; Update-UiRuns }); $ui.RunsScheduled.Add_Click({ Update-UiRuns }); $ui.RunList.Add_SelectionChanged({ Show-UiRun })
+$ui.RunsRefresh.Add_Click({ Show-UiSchedule; Update-UiRuns }); $ui.RunsScheduled.Add_Click({ Update-UiRuns }); $ui.RunsNoPreview.Add_Click({ Update-UiRuns }); $ui.RunList.Add_SelectionChanged({ Show-UiRun })
 $ui.Load.Add_Click({ Start-UiLoad }); $ui.Save.Add_Click({ $null = Save-Ui }); $ui.Preview.Add_Click({ Start-UiPreview }); $ui.Run.Add_Click({ Start-UiRun })
 $ui.Window.Add_Closing({
         param($s, $e)

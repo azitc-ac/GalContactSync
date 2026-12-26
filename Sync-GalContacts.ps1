@@ -131,8 +131,9 @@ try {
             $state[$p.Name] = $known; Save-GalState $statePath $state
         }
 
-        $source = if ($RemoveProfile) { [pscustomobject]@{ Records = @{}; KeepIds = @() } } else { Get-GalSource $p @(Get-GalProfileRecipients $p.Contacts $config.Groups $directory $members) $users $orgContacts }
+        $source = if ($RemoveProfile) { [pscustomobject]@{ Records = @{}; KeepIds = @(); Hidden = 0 } } else { Get-GalSource $p @(Get-GalProfileRecipients $p.Contacts $config.Groups $directory $members) $users $orgContacts }
         Write-Host "Profile '$($p.Name)': $($source.Records.Count) entries, $($targets.Count) mailboxes$(if ($former.Count) { ", $($former.Count) former" }), folder $(Format-GalFolder $p.TargetFolder)$(if ($WhatIf) { ', preview' })"
+        if ($source.Hidden) { Write-Host "  $($source.Hidden) hidden from the address lists, not used as contacts." }
         if (-not $targets.Count) { Write-Warning "Profile '$($p.Name)' has no recipients." }
         if ($source.KeepIds.Count) { Write-Warning "$($source.KeepIds.Count) recipients are not readable in Graph; their contacts stay unchanged." }
 

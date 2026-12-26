@@ -46,6 +46,10 @@ if ($Mutate) {
         , @('entry that is not an address gets an answer', '{ Set-UiStatus "''$a'' is not an address', '{ return; Set-UiStatus "''$a'' is not an address')
         , @('folder path is saved the way the run uses it', '| ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ''\'' }', ') -join ''\'' }')
         , @('wrong value in the file is reported when it is read', 'catch { $app.LoadProblem = $_.Exception.Message }', 'catch { if ($_.Exception.Message -match ''unknown setting'') { $app.LoadProblem = $_.Exception.Message } }')
+        , @('hidden person is marked and counted in the group', '$(if ($_.HiddenFromAddressListsEnabled) { ''hidden from the address lists'' })', '$null')
+        , @('sentence names hidden people and mail groups that are not loaded yet', '$(if ($h) { " $h hidden from the address lists', '$(if ($false) { " $h hidden from the address lists')
+        , @('sentence names hidden people and mail groups that are not loaded yet', ' | Where-Object { $_ -and -not $app.MemberIds.ContainsKey($_) } | Sort-Object -Unique)', ' | Where-Object { $false })')
+        , @('previews can be left out of the run list', ' -and (-not $ui.RunsNoPreview.IsChecked -or $_.Kind -ne ''Preview'')', '')
         , @('file that cannot be read is not overwritten', 'if ($app.Unreadable) { Set-UiStatus "Not saved.', 'if ($false) { Set-UiStatus "Not saved.')
     )
     $text = [IO.File]::ReadAllText($Script); $made = [Collections.Generic.List[string]]::new()
@@ -90,9 +94,9 @@ try {
     Check 'well-formed connection has no remark' ($ui.ConnectionHint.Text -eq '')
     $ui.TenantId.Text = 't'; $ui.ClientId.Text = 'c'; $ui.CertificateThumbprint.Text = 'AB CD 12'
 
-    $people = foreach ($x in @('Anna Albers', 'Contoso', 'IT'), @('Bert Brandt', 'Contoso', 'Sales'), @('Carla Conrad', 'Contoso', 'Sales'), @('Dirk Dorn', 'TailspinToys', 'Sales'), @('Eva Ernst', 'TailspinToys', 'Support'), @('Franz Frei', 'Fabrikam', 'IT')) {
+    $people = foreach ($x in @('Anna Albers', 'Contoso', 'IT'), @('Bert Brandt', 'Contoso', 'Sales'), @('Carla Conrad', 'Contoso', 'Sales'), @('Dirk Dorn', 'TailspinToys', 'Sales'), @('Eva Ernst', 'TailspinToys', 'Support'), @('Franz Frei', 'Fabrikam', 'IT'), @('Gerd Gruber', 'Fabrikam', 'IT')) {
         $a = $x[0].Split(' ')[0].ToLower() + '@contoso.com'
-        [pscustomobject]@{ DisplayName = $x[0]; PrimarySmtpAddress = $a; EmailAddresses = @("SMTP:$a"); ExternalDirectoryObjectId = $a; RecipientTypeDetails = $(if ($x[1] -eq 'Fabrikam') { 'MailContact' } else { 'UserMailbox' }); HiddenFromAddressListsEnabled = $false; AddressListMembership = @(); Company = $x[1]; Department = $x[2] }
+        [pscustomobject]@{ DisplayName = $x[0]; PrimarySmtpAddress = $a; EmailAddresses = @("SMTP:$a"); ExternalDirectoryObjectId = $a; RecipientTypeDetails = $(if ($x[1] -eq 'Fabrikam') { 'MailContact' } else { 'UserMailbox' }); HiddenFromAddressListsEnabled = ($x[0] -eq 'Gerd Gruber'); AddressListMembership = @(); Company = $x[1]; Department = $x[2] }
     }
     Complete-UiLoad ([pscustomobject]@{ People = $people; Ids = @{}; Problems = @() })
 
@@ -112,6 +116,9 @@ try {
     Check 'unknown address is marked' (@(All $ui.GroupMembers ([Windows.Controls.Button]) | Where-Object { $_.Content -match 'not found' }).Count -eq 1)
     Click (@(All $ui.GroupMembers ([Windows.Controls.Button])) | Where-Object { $_.Tag -eq 'nobody@contoso.com' })
     Check 'click removes a fixed person' (@((Get-UiGroup).Members) -join ',' -eq 'franz@contoso.com')
+    Add-UiMember 'gerd@contoso.com'
+    Check 'hidden person is marked and counted in the group' ($ui.GroupCountHint.Text -match '1 hidden from the address lists' -and @($ui.GroupPeople.Items | Where-Object Sub -Match 'hidden from the address lists').Count -eq 1)
+    Click (@(All $ui.GroupMembers ([Windows.Controls.Button])) | Where-Object { $_.Tag -eq 'gerd@contoso.com' })
     Picture '2-groups'
 
     $ui.Tabs.SelectedItem = $ui.TabProfiles
@@ -119,6 +126,9 @@ try {
     Tick (@($ui.ProfileRecipients.Children)[0]) $true; Tick (@($ui.ProfileContacts.Children)[1]) $true
     Check 'sentence says who gets what where' ($ui.ProfileSentence.Text -eq '3 mailboxes get 2 contacts in the folder Contacts\Firmenkontakte.')
     Picture '3-assignments'
+    $toys = $app.Config.Groups[1]; $fixedBefore = $toys.Members; $toys.Members = @($fixedBefore) + 'gerd@contoso.com'; $toys.MembersOf = @('team@contoso.com'); Update-UiSentence
+    Check 'sentence names hidden people and mail groups that are not loaded yet' ($ui.ProfileSentence.Text -match '2 contacts in the folder .*1 hidden from the address lists is left out' -and $ui.ProfileSentence.Text -match 'Not counted until people are loaded again: team@contoso.com')
+    $toys.Members = $fixedBefore; $toys.MembersOf = @(); Update-UiSentence
 
     $ui.GroupList.SelectedIndex = 1; $ui.GroupName.Text = 'Spielzeug'
     Check 'renamed group stays assigned' (@($app.Config.Profiles[0].Contacts) -join ',' -eq 'Spielzeug')
@@ -197,13 +207,14 @@ try {
     $logs = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "galruns-$([guid]::NewGuid())"); $app.Config.LogPath = $logs.FullName
     $row = { param($m, $s, $n) [pscustomobject]@{ Mailbox = $m; Profile = 'Company'; Created = $n; Updated = 1; Deleted = 0; Unchanged = 40; Status = $s; Message = $(if ($s -ne 'OK') { 'Graph 403 ErrorAccessDenied' }) } }
     $file = { param($n, $Kind, $Code, $Rows, $Err = '') @{ Kind = $Kind; Finished = '2026-05-04T02:10:00'; ExitCode = $Code; Error = $Err; ProcessId = 0 } | ConvertTo-Json | Set-Content "$logs\GalContactSync_$n.json"; if ($Rows) { $Rows | Export-Csv "$logs\GalContactSync_$n.csv" } }
+    & $file '20260501_100000' Preview 0 @(, (& $row 'anna@contoso.com' OK 0))
     & $file '20260502_020000' Scheduled 0 @((& $row 'anna@contoso.com' OK 41), (& $row 'bert@contoso.com' OK 41))
     & $file '20260503_020000' Scheduled 1 $null 'Certificate not found'
     & $file '20260503_091500' Manual 0 @(, (& $row 'anna@contoso.com' OK 0))
     & $file '20260504_020000' Scheduled 1 @((& $row 'anna@contoso.com' OK 0), (& $row 'bert@contoso.com' ERROR 0), (& $row 'carla@contoso.com' OK 2))
     $app.Admin = $false; $ui.Tabs.SelectedItem = $ui.TabRuns
     Check 'without administrator rights the schedule cannot be changed' (-not $ui.ScheduleSave.IsEnabled -and -not $ui.ScheduleRemove.IsEnabled -and $ui.Elevate.Visibility -eq 'Visible' -and $ui.ScheduleText.Text -match 'administrators')
-    Check 'runs are shown, newest first' ($ui.RunList.Items.Count -eq 4 -and $ui.RunList.Items[0].Title -eq '2026-05-04 02:00  ERRORS' -and $ui.RunText.Text -match '1 with errors')
+    Check 'runs are shown, newest first' ($ui.RunList.Items.Count -eq 5 -and $ui.RunList.Items[0].Title -eq '2026-05-04 02:00  ERRORS' -and $ui.RunText.Text -match '1 with errors')
     Check 'problems are listed first' ($ui.RunRows.Items.Count -eq 3 -and $ui.RunRows.Items[0].Mailbox -eq 'bert@contoso.com')
     $ui.RunList.SelectedIndex = 1
     Check 'run with a single mailbox is shown' ($ui.RunRows.Items.Count -eq 1 -and $ui.RunRows.Items[0].Mailbox -eq 'anna@contoso.com')
@@ -212,6 +223,9 @@ try {
     Tick $ui.RunsScheduled $true
     Check 'only scheduled runs, selection stays' ($ui.RunList.Items.Count -eq 3 -and $ui.RunText.Text -match 'Certificate')
     Tick $ui.RunsScheduled $false
+    Tick $ui.RunsNoPreview $true
+    Check 'previews can be left out of the run list' ($ui.RunList.Items.Count -eq 4 -and -not @($ui.RunList.Items | Where-Object Sub -Match '^preview').Count)
+    Tick $ui.RunsNoPreview $false
 
     $app.Admin = $true; Click $ui.RunsRefresh
     Check 'administrator can create a schedule' ($ui.ScheduleSave.IsEnabled -and $ui.ScheduleSave.Content -eq 'Create schedule' -and $ui.Elevate.Visibility -eq 'Collapsed' -and -not $ui.ScheduleRemove.IsEnabled)

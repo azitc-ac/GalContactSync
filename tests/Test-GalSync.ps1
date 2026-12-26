@@ -27,6 +27,7 @@ if ($Mutate) {
         , @('saving over a write-protected file names the file and what to check', 'catch { throw "$Path cannot be replaced', 'catch { throw; "$Path cannot be replaced')
         , @('preview says what changes at a contact', 'Name = "$($c.Record.displayName)"; Detail = $c.Detail })', 'Name = "$($c.Record.displayName)" })')
         , @('failed sign-in shows the reason without the trace of the module', '[Console]::SetOut([IO.TextWriter]::Null); ', '')
+        , @('hidden recipient of a wanted type is counted', 'Hidden = @(Select-GalHidden $Recipients $ProfileConfig.Types).Count', 'Hidden = 0')
         , @('mail group must be an address, one per entry', 'foreach ($m in $g.MembersOf) { if (', 'foreach ($m in @()) { if (')
         , @('log folder must be a full path', 'if (-not [IO.Path]::IsPathFullyQualified(', 'if ($false -and -not [IO.Path]::IsPathFullyQualified(')
         , @('mailbox can be named by any of its addresses', 'if ($hit.Count -eq 1) { "$($hit[0].PrimarySmtpAddress)" } else { $Address }', '$Address')
@@ -133,6 +134,7 @@ Check 'type and exclusion' (-not $s.Records.ContainsKey('u3') -and -not $s.Recor
 Check 'mail contact: phones and address' ($s.Records.c1.mobilePhone -eq '7' -and $s.Records.c1.businessPhone -eq '8' -and $s.Records.c1.city -eq 'Bonn')
 Check 'values are trimmed, mail in lower case' ($s.Records.u1.displayName -eq 'Name u1' -and $s.Records.u1.mail -ceq 'u1@x.de')
 Check 'recipient unknown to Graph is kept aside' (($s.KeepIds -join ',') -eq 'u9')
+Check 'hidden recipient of a wanted type is counted' ($s.Hidden -eq 1)
 
 
 # ---------------------------------------------------------------- groups

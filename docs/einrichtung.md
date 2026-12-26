@@ -89,7 +89,7 @@ Ohne Oberfläche: `GalContactSync.config.example.psd1` nach `GalContactSync.conf
 
 1. Eine Empfängergruppe mit einem oder zwei Testpostfächern anlegen.
 2. `.\Sync-GalContacts.ps1 -WhatIf` zeigt, was passieren würde.
-3. `.\Sync-GalContacts.ps1` schreibt. Danach in Outlook und am Handy nachsehen.
+3. `.\Sync-GalContacts.ps1` schreibt. Danach in Outlook und am Handy nachsehen. Zeigt die App am Handy den Ordner nicht, als Zielordner „Kontakte“ wählen (leerer Pfad).
 4. Gleich noch einmal starten: Es darf nichts mehr angelegt oder geändert werden.
 5. Erst dann die echte Empfängergruppe eintragen.
 
@@ -103,6 +103,6 @@ In der Oberfläche unter **Schedule and runs**: Uhrzeit und Konto wählen, **Cre
 
 Die Aufgabe läuft mit hohen Rechten. Deshalb dürfen normale Benutzer weder den Ordner des Werkzeugs noch den von PowerShell 7 ändern können, sonst lehnt das Skript ab. Mit beiden unter `C:\Program Files` passt es. Auch das Modul `ExchangeOnlineManagement` muss für alle Benutzer installiert sein (`Install-Module ExchangeOnlineManagement -Scope AllUsers`).
 
-Bei einem gMSA braucht das Konto Leserecht auf den privaten Schlüssel: `certlm.msc` > Zertifikat > Alle Aufgaben > Private Schlüssel verwalten.
+Bei einem gMSA braucht das Konto Leserecht auf den privaten Schlüssel: `certlm.msc` > Zertifikat > Alle Aufgaben > Private Schlüssel verwalten. Dazu Schreibrecht auf den Protokollordner (`LogPath`) samt den Dateien, die dort schon liegen, z. B. `served-mailboxes.json`. Startet die Aufgabe nicht, in der lokalen Sicherheitsrichtlinie nachsehen, ob dem Konto das Anmelden als Stapelverarbeitungsauftrag verweigert ist.
 
 Weiter mit [Betrieb und Fehlersuche](betrieb.md).

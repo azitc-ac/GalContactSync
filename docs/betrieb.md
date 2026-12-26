@@ -33,7 +33,7 @@ Jeder Lauf schreibt eine CSV-Datei `GalContactSync_<Datum>_<Uhrzeit>.csv` in den
 | `Former` | Postfach ist nicht mehr Empfänger, die Kontakte werden entfernt |
 | `Throttled` | wie oft Microsoft gebremst hat |
 
-Wer betroffen ist, steht in `GalContactSync_<Datum>_<Uhrzeit>_changes.csv`: je Kontakt eine Zeile mit Postfach, Profil, `Action` (`Create`, `Update`, `Delete` oder `Blocked` für von der Sicherheitsbremse zurückgehaltene Löschungen) und Name. Die Datei entsteht bei der Vorschau und beim echten Lauf, sobald sich etwas ändert.
+Wer betroffen ist, steht in `GalContactSync_<Datum>_<Uhrzeit>_changes.csv`: je Kontakt eine Zeile mit Postfach, Profil, `Action` (`Create`, `Update`, `Delete` oder `Blocked` für von der Sicherheitsbremse zurückgehaltene Löschungen), Name und `Detail`. `Detail` nennt bei `Update` das Feld mit altem und neuem Wert, z. B. `department: 'Einkauf' -> 'Vertrieb'`. Die Datei entsteht bei der Vorschau und beim echten Lauf, sobald sich etwas ändert.
 
 Daneben liegt `GalContactSync_<Datum>_<Uhrzeit>.json` mit Art, Beginn, Ende, Rückgabewert und Abbruchgrund. Die Protokolle werden nicht automatisch gelöscht. `served-mailboxes.json` im selben Ordner **nicht löschen**: Ohne diese Datei weiß das Skript nicht mehr, wo es früher Kontakte angelegt hat, und kann dort nicht aufräumen.
 
@@ -81,7 +81,8 @@ Am einfachsten **Connection > Register app**, als Administrator: Ist das Zertifi
 | `Profile '…' is not in …` | Der Name bei `-ProfileName` oder `-RemoveProfile` steht nicht in der Konfiguration; die Meldung zählt die vorhandenen auf |
 | `The log folder '…' (LogPath) cannot be created` | Der Ordner aus `LogPath` lässt sich nicht anlegen (Laufwerk fehlt, keine Rechte) |
 | `No access to the private key of certificate …` | Das Konto darf den Schlüssel nicht lesen, siehe Einrichtung, Schritt 8 |
-| HTTP 403 bei einem Postfach | Kein Schreibrecht. Bei der Begrenzung auf eine Gruppe: Postfach ist kein direktes Mitglied, oder die Änderung ist jünger als 2 Stunden |
+| HTTP 403 bei einem Postfach | Kein Schreibrecht. Bei der Begrenzung auf eine Gruppe: Postfach ist kein direktes Mitglied, oder die Änderung ist jünger als 2 Stunden. Zum Ausscheiden eines Postfachs siehe [README](../README.md#voraussetzungen) |
+| `… hidden from the address lists, not used as contacts` | So viele Empfänger der Kontaktgruppen sind aus den Adresslisten ausgeblendet und werden deshalb nicht zu Kontakten. Kein Fehler |
 | `Another run with this configuration is still active` | Der vorige Lauf arbeitet noch |
 | `… does not exist in Exchange Online` | Eine feste Adresse in einer Gruppe gibt es nicht mehr. Aus der Gruppe nehmen |
 | `… recipients are not readable in Graph; their contacts stay unchanged` | Exchange kennt die Empfänger, Graph liefert sie nicht. Ihre Kontakte bleiben vorsichtshalber stehen |

@@ -16,7 +16,7 @@ Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Onlin
 
 - Personen werden zu **Gruppen** zusammengefasst: fest, nach Regeln wie Company = Contoso, aus vorhandenen Verteilern oder alle.
 - Ein **Profil** weist zu: Wer (Gruppen) bekommt welche Kontakte (Gruppen) in welchen Ordner. Der Ordner wird angelegt, wenn er fehlt.
-- Ausgeblendete Empfänger werden nie zu Kontakten.
+- Ausgeblendete Empfänger werden nie zu Kontakten. Vorschau, Lauf und Fenster nennen ihre Zahl.
 - Microsoft Graph liefert die Felder und schreibt die Kontakte.
 - Eigene Kontakte erkennt das Skript an versteckten Kennzeichen im Kontakt. Alles andere im Ordner fasst es nie an.
 - Die GAL gewinnt: Ändert oder löscht jemand einen übernommenen Kontakt, stellt der nächste Lauf ihn wieder her.
@@ -27,6 +27,8 @@ Schreibt Einträge der globalen Adressliste (GAL) als Kontakte in Exchange-Onlin
 - Sicherheitsbremse: Schrumpft die Quelle auffällig, wird nichts gelöscht. Nach einem echten Personalabbau einmal mit `-AllowMassDelete` starten.
 
 Ein deaktiviertes Konto steht weiter in der GAL, solange es nicht ausgeblendet oder gelöscht ist. Erst dann löscht das Skript den Kontakt.
+
+Welche Ordner ein Handy anzeigt, entscheidet die App dort. Deshalb mit wenigen Postfächern anfangen und am Gerät nachsehen ([Einrichtung](docs/einrichtung.md), Schritt 7). Fehlt der Ordner dort, den Zielordner auf „Kontakte“ stellen; der nächste Lauf zieht die Kontakte um.
 
 ## Voraussetzungen
 
@@ -48,6 +50,12 @@ New-ManagementRoleAssignment -App <ClientId> -Role 'Application Contacts.ReadWri
 
 Es zählen nur direkte Mitglieder der Gruppe. Änderungen wirken nach 30 Minuten bis 2 Stunden. Postfächer, die aus der Gruppe fallen, kann das Skript nicht mehr aufräumen.
 
+Diese Gruppe begrenzt nur das Schreibrecht. Wer Kontakte bekommt, legen weiter die Empfängergruppen der Konfiguration fest. Dient dieselbe Gruppe beidem (`MembersOf`), ist zu beachten:
+
+- `MembersOf` löst verschachtelte Gruppen auf, das Schreibrecht nicht. Mitglieder einer Untergruppe sind dann Empfänger ohne Schreibrecht und stehen in jedem Lauf mit HTTP 403 im Protokoll. Abhilfe: direkt aufnehmen.
+- Reihenfolge beim Ausscheiden eines Postfachs: zuerst aus den Empfängern nehmen, einen Lauf abwarten, der die Kontakte entfernt, erst danach aus der Gruppe für das Schreibrecht. Bei einer gemeinsamen Gruppe geht das nicht; dann vorher eine eigene Gruppe für das Schreibrecht anlegen.
+- Ist ein Postfach schon ohne Schreibrecht, bleibt es mit HTTP 403 im Protokoll, bis es wieder Mitglied ist und ein Lauf aufräumen konnte, oder bis das Postfach gelöscht ist.
+
 ## Oberfläche
 
 ```powershell
@@ -56,8 +64,8 @@ pwsh -File .\GalContactSync-UI.ps1
 
 - **Connection:** „Register app“ legt die App samt Zertifikat und Berechtigungen an und füllt die Felder aus. Die Zertifikatsliste nennt je Zertifikat Antragsteller, Ablaufdatum und Speicher. Dann „Load people“, das liest nur.
 - **Groups:** Gruppen anlegen, fest oder nach Regel. Rechts steht sofort, wer gerade dazugehört.
-- **Who gets what:** Empfängergruppen, Kontaktgruppen und Ordner wählen. Ein Satz fasst zusammen, wie viele Postfächer wie viele Kontakte bekommen.
-- **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. „Log folder“ legt fest, wohin die Läufe schreiben (`LogPath`); beim Umstellen nimmt das Fenster die Liste der versorgten Postfächer in den neuen Ordner mit. Hat die Sicherheitsbremse einen Lauf angehalten, steht dort der Befehl, der sie für einen Lauf aufhebt. Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
+- **Who gets what:** Empfängergruppen, Kontaktgruppen und Ordner wählen. Ein Satz fasst zusammen, wie viele Postfächer wie viele Kontakte bekommen, wie viele ausgeblendete wegfallen und welche Verteiler erst nach erneutem „Load people“ mitzählen.
+- **Schedule and runs:** den täglichen Lauf anlegen, ändern oder entfernen und die Ergebnisse aller Läufe ansehen, auch der geplanten. „No previews“ lässt die Vorschauen aus der Liste. „Log folder“ legt fest, wohin die Läufe schreiben (`LogPath`); beim Umstellen nimmt das Fenster die Liste der versorgten Postfächer in den neuen Ordner mit. Hat die Sicherheitsbremse einen Lauf angehalten, steht dort der Befehl, der sie für einen Lauf aufhebt. Für den Zeitplan muss das Fenster als Administrator laufen, „Restart as administrator“ startet es neu.
 - **Preview** zeigt je Postfach, was sich ändern würde, auch vor dem Speichern: den Zielordner, die Namen und bei geänderten Kontakten das Feld mit altem und neuem Wert. **Run now** schreibt.
 
 Das Fenster bearbeitet dieselbe Konfigurationsdatei wie das Skript und braucht Windows. Beim Speichern gehen Kommentare in der Datei verloren, die vorige Fassung bleibt als `.bak`. Eine Datei mit einem Schreibfehler oder falschen Wert meldet das Fenster beim Öffnen; lässt sie sich gar nicht lesen, nennt es die Zeile, bleibt leer und speichert nicht, bis die Datei berichtigt oder weggelegt ist. Nicht im Fenster: `Types`, `Fields`, `-AllowMassDelete` und die allgemeinen Einstellungen. Sie bleiben beim Speichern erhalten.
@@ -113,9 +121,9 @@ Je Gruppe. Was zutrifft, wird zusammengezählt. Jede Gruppe lässt sich für Emp
 | Einstellung | Bedeutung |
 |---|---|
 | `Name` | eindeutiger Name |
-| `Members` | feste Personen, als Adresse |
+| `Members` | feste Personen, je mit einer ihrer Adressen (der primären oder einer weiteren) |
 | `Rules` | Regeln, z. B. `@{ Company = 'Contoso'; Department = 'IT' }`. Innerhalb einer Regel muss alles zutreffen, von mehreren Regeln eine. `*` ist Platzhalter. Felder: Company, Department, Title, Office, City, State, Country, CustomAttribute1 bis CustomAttribute15 |
-| `MembersOf` | Mitglieder vorhandener Gruppen, auch verschachtelter. Je Eintrag die Mailadresse einer Gruppe, kein Anzeigename |
+| `MembersOf` | Mitglieder vorhandener Gruppen, auch verschachtelter. Je Eintrag die primäre Mailadresse einer Gruppe, kein Anzeigename und keine weitere Adresse |
 | `AddressLists` | Adresslisten, z. B. `All Contacts` |
 | `All` | `$true`: alle |
 | `Exclude` | Adressmuster, die nie dazugehören, z. B. `svc-*@contoso.com` |
